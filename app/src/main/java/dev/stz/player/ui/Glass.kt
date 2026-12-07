@@ -4,6 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,15 +83,19 @@ fun Modifier.glassPane(radius: Int = 28): Modifier = composed {
 
 /** One dialog at a time, drawn inside the window so that it can blur what is behind it. */
 class Overlay {
+    // The content outlives closing, so the panel does not empty while it animates away.
     var content by mutableStateOf<(@Composable ColumnScope.() -> Unit)?>(null)
+        private set
+    var visible by mutableStateOf(false)
         private set
 
     fun show(dialog: @Composable ColumnScope.() -> Unit) {
         content = dialog
+        visible = true
     }
 
     fun close() {
-        content = null
+        visible = false
     }
 }
 
@@ -96,8 +104,8 @@ val LocalOverlay = staticCompositionLocalOf<Overlay> { error("No overlay") }
 @Composable
 fun OverlayHost(overlay: Overlay, haze: HazeState) {
     val dialog = overlay.content
-    AnimatedVisibility(dialog != null, enter = fadeIn(), exit = fadeOut()) {
-        BackHandler { overlay.close() }
+    AnimatedVisibility(overlay.visible, enter = fadeIn(tween(200)), exit = fadeOut(tween(220))) {
+        BackHandler(overlay.visible) { overlay.close() }
         val noRipple = remember { MutableInteractionSource() }
         Box(
             Modifier
@@ -113,6 +121,10 @@ fun OverlayHost(overlay: Overlay, haze: HazeState) {
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
                 Column(
                     Modifier
+                        .animateEnterExit(
+                            enter = slideInVertically(spring(dampingRatio = 0.8f, stiffness = 400f)) { it / 2 },
+                            exit = slideOutVertically(tween(220)) { it / 2 },
+                        )
                         .fillMaxWidth()
                         .heightIn(max = 560.dp)
                         .clip(RoundedCornerShape(32.dp))

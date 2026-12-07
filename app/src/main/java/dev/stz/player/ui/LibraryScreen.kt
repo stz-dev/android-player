@@ -85,21 +85,26 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
     var group by rememberSaveable { mutableStateOf<String?>(null) }
     BackHandler(group != null) { group = null }
 
-    val found = tracks.filter {
-        query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true)
-    }.filter {
-        when (filter) {
-            QualityFilter.ALL -> true
-            QualityFilter.LOSSLESS -> it.isLossless
-            QualityFilter.LOSSY -> !it.isLossless
-            QualityFilter.FAVORITES -> it.id in user.favorites
+    // Filtering and sorting only when their inputs change, not on every redraw.
+    val found = remember(tracks, query, filter, user.favorites) {
+        tracks.filter {
+            query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true)
+        }.filter {
+            when (filter) {
+                QualityFilter.ALL -> true
+                QualityFilter.LOSSLESS -> it.isLossless
+                QualityFilter.LOSSY -> !it.isLossless
+                QualityFilter.FAVORITES -> it.id in user.favorites
+            }
         }
     }
-    val sorted = when (prefs.sort) {
-        SortOrder.LATEST -> found.sortedByDescending { it.addedAt }
-        SortOrder.TITLE -> found.sortedBy { it.title.lowercase() }
-        SortOrder.ARTIST -> found.sortedBy { it.artist.lowercase() }
-        SortOrder.DURATION -> found.sortedByDescending { it.durationMs }
+    val sorted = remember(found, prefs.sort) {
+        when (prefs.sort) {
+            SortOrder.LATEST -> found.sortedByDescending { it.addedAt }
+            SortOrder.TITLE -> found.sortedBy { it.title.lowercase() }
+            SortOrder.ARTIST -> found.sortedBy { it.artist.lowercase() }
+            SortOrder.DURATION -> found.sortedByDescending { it.durationMs }
+        }
     }
     val keyOf: (Track) -> String = {
         when (tab) {
@@ -228,10 +233,13 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
                 items(shown.size, key = { shown[it].id }) { index ->
                     val track = shown[index]
                     val active = track.id == state.current?.id
-                    if (prefs.grid) {
-                        TrackCard(model, track, active, playlist?.id) { model.play(shown, index) }
-                    } else {
-                        TrackRow(model, track, active, playlist?.id) { model.play(shown, index) }
+                    // Items glide to their new places when sorting or filtering.
+                    Box(Modifier.animateItem()) {
+                        if (prefs.grid) {
+                            TrackCard(model, track, active, playlist?.id) { model.play(shown, index) }
+                        } else {
+                            TrackRow(model, track, active, playlist?.id) { model.play(shown, index) }
+                        }
                     }
                 }
             } else if (tab == LibraryTab.PLAYLISTS) {

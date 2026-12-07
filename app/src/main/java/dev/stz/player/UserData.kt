@@ -11,6 +11,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.Executors
 
 data class Playlist(val id: Long, val name: String, val trackIds: List<Long>)
 
@@ -28,6 +29,9 @@ class UserData(context: Context) {
     private val _flow = MutableStateFlow(load())
     val flow: StateFlow<UserState> = _flow.asStateFlow()
     private var dirty = false
+    // Listening counted since the last save; published in batches to spare the UI.
+    private val pending = HashMap<Long, PlayStat>()
+    private val writer = Executors.newSingleThreadExecutor()
 
     fun toggleFavorite(trackId: Long) = change {
         copy(favorites = if (trackId in favorites) favorites - trackId else favorites + trackId)
@@ -51,16 +55,29 @@ class UserData(context: Context) {
         copy(playlists = playlists.map { if (it.id == id) it.edit() else it })
     }
 
-    /** Counted often during playback, so it is only written out by [save]. */
+    /** Counted often during playback, so it only becomes visible and stored on [save]. */
     fun addListening(trackId: Long, ms: Long, countPlay: Boolean) {
-        val state = _flow.value
-        val old = state.stats[trackId] ?: PlayStat()
-        val new = PlayStat(old.plays + if (countPlay) 1 else 0, old.listenedMs + ms)
-        _flow.value = state.copy(stats = state.stats + (trackId to new))
-        dirty = true
+        val old = pending[trackId] ?: PlayStat()
+        pending[trackId] = PlayStat(old.plays + if (countPlay) 1 else 0, old.listenedMs + ms)
     }
 
-    fun clearStats() = change { copy(stats = emptyMap()) }
+    fun clearStats() {
+        pending.clear()
+        change { copy(stats = emptyMap()) }
+    }
+
+    private fun publishPending() {
+        if (pending.isEmpty()) return
+        val state = _flow.value
+        val stats = HashMap(state.stats)
+        pending.forEach { (id, added) ->
+            val old = stats[id] ?: PlayStat()
+            stats[id] = PlayStat(old.plays + added.plays, old.listenedMs + added.listenedMs)
+        }
+        pending.clear()
+        _flow.value = state.copy(stats = stats)
+        dirty = true
+    }
 
     private fun change(edit: UserState.() -> UserState) {
         _flow.value = _flow.value.edit()
@@ -69,8 +86,14 @@ class UserData(context: Context) {
     }
 
     fun save() {
+        publishPending()
         if (!dirty) return
+        dirty = false
         val state = _flow.value
+        writer.execute { write(state) }
+    }
+
+    private fun write(state: UserState) {
         val json = JSONObject()
             .put("favorites", JSONArray(state.favorites.toList()))
             .put("playlists", JSONArray(state.playlists.map {
@@ -84,7 +107,6 @@ class UserData(context: Context) {
             try {
                 out.write(json.toString().toByteArray())
                 file.finishWrite(out)
-                dirty = false
             } catch (e: IOException) {
                 file.failWrite(out)
                 throw e

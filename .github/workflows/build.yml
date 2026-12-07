@@ -35,10 +35,10 @@ jobs:
       - name: Build
         env:
           BUILD_NUMBER: ${{ github.run_number }}
-        run: gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace
+        run: gradle :app:testDebugUnitTest :app:assembleRelease --stacktrace
 
       - name: Name the APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk glass-player.apk
+        run: cp app/build/outputs/apk/release/app-release.apk glass-player.apk
 
       - uses: actions/upload-artifact@v4
         with:
@@ -51,4 +51,4 @@ jobs:
         run: >
           gh release create "build-${{ github.run_number }}" glass-player.apk
           --title "Сборка ${{ github.run_number }}"
-          --notes "Отладочная сборка из ${{ github.sha }}"
+          --notes "Сборка из ${{ github.sha }}"

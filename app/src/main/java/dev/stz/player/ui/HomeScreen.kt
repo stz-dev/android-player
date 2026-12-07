@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -50,11 +51,13 @@ fun HomeScreen(
         in 18..22 -> "Добрый вечер"
         else -> "Доброй ночи"
     }
-    val favorites = tracks.filter { it.id in user.favorites }
-    val frequent = tracks
-        .filter { (user.stats[it.id]?.plays ?: 0) > 0 }
-        .sortedByDescending { user.stats[it.id]?.plays ?: 0 }
-        .take(12)
+    val favorites = remember(tracks, user.favorites) { tracks.filter { it.id in user.favorites } }
+    val frequent = remember(tracks, user.stats) {
+        tracks
+            .filter { (user.stats[it.id]?.plays ?: 0) > 0 }
+            .sortedByDescending { user.stats[it.id]?.plays ?: 0 }
+            .take(12)
+    }
 
     GlassScreen(greeting, padding) {
         state.current?.let { track ->

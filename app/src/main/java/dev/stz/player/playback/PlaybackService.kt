@@ -52,6 +52,7 @@ class PlaybackService : MediaSessionService() {
     private lateinit var systemBitPerfect: SystemBitPerfect
     private var session: MediaSession? = null
     private var resumeJob: Job? = null
+    private var tickJob: Job? = null
 
     // Statistics for the item that is playing now.
     private var listenedId = -1L
@@ -151,7 +152,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 saveProgress()
-                if (!isPlaying) app.userData.save()
+                if (isPlaying) ensureTicking() else app.userData.save()
             }
         })
 
@@ -188,13 +189,18 @@ class PlaybackService : MediaSessionService() {
                 player.setHandleAudioBecomingNoisy(it)
             }
         }
-        scope.launch { tickForever() }
+        scope.launch { SleepTimer.flow.collect { ensureTicking() } }
     }
 
-    private suspend fun tickForever() {
+    private fun ensureTicking() {
+        if (tickJob?.isActive != true) tickJob = scope.launch { tickWhileNeeded() }
+    }
+
+    /** Runs only during playback or a running sleep timer, so an idle player costs nothing. */
+    private suspend fun tickWhileNeeded() {
         var previous = SystemClock.elapsedRealtime()
         var sinceSave = 0L
-        while (true) {
+        do {
             val fading = applyFade()
             delay(if (fading) 100 else 500)
             val now = SystemClock.elapsedRealtime()
@@ -218,7 +224,7 @@ class PlaybackService : MediaSessionService() {
                     app.userData.save()
                 }
             }
-        }
+        } while (player.isPlaying || SleepTimer.flow.value is Sleep.At)
     }
 
     /** Fading changes the samples, so it is limited to the ordinary output. */

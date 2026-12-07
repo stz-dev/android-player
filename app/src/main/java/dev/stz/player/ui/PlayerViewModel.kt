@@ -28,17 +28,18 @@ import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
 import java.util.concurrent.ConcurrentHashMap
 
+/** Changes rarely; screens recompose when it does. */
 data class PlayerUiState(
     val current: Track? = null,
     val isPlaying: Boolean = false,
-    val positionMs: Long = 0,
-    val durationMs: Long = 0,
     val shuffle: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val format: String = "",
-    val volume: Float = 0f,
     val queueIndex: Int = -1,
 )
+
+/** Changes several times a second; read only by the bars that show it. */
+data class Progress(val positionMs: Long = 0, val durationMs: Long = 0, val volume: Float = 0f)
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
     val app = application as PlayerApp
@@ -55,6 +56,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state = _state.asStateFlow()
+
+    private val _progress = MutableStateFlow(Progress())
+    val progress = _progress.asStateFlow()
 
     private val _queue = MutableStateFlow<List<Track>>(emptyList())
     val queue = _queue.asStateFlow()
@@ -86,12 +90,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             refreshQueue()
             refresh()
         }, ContextCompat.getMainExecutor(application))
+    }
 
-        viewModelScope.launch {
-            while (true) {
-                refresh()
-                delay(500)
-            }
+    /** Run by the activity while it is on screen. */
+    suspend fun poll() {
+        while (true) {
+            refresh()
+            delay(250)
         }
     }
 
@@ -100,6 +105,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val found = withContext(Dispatchers.IO) { scanMusic(app) }
             byId = found.associateBy { it.id }
             tagCache.clear()
+            forgetMissingArtwork()
             _allTracks.value = found
             refreshQueue()
             refresh()
@@ -133,13 +139,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _state.value = PlayerUiState(
             current = track,
             isPlaying = player?.isPlaying == true,
-            positionMs = if (id != null) player.currentPosition else restored,
-            durationMs = player?.duration?.takeIf { it != C.TIME_UNSET && id != null } ?: track?.durationMs ?: 0,
             shuffle = shuffle,
             repeatMode = player?.repeatMode ?: Player.REPEAT_MODE_OFF,
             format = formatLabel(player),
-            volume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat(),
             queueIndex = if (id != null) player.currentMediaItemIndex else -1,
+        )
+        _progress.value = Progress(
+            positionMs = if (id != null) player.currentPosition else restored,
+            durationMs = player?.duration?.takeIf { it != C.TIME_UNSET && id != null } ?: track?.durationMs ?: 0,
+            volume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat(),
         )
     }
 

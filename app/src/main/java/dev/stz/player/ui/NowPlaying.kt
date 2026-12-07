@@ -1,7 +1,21 @@
 package dev.stz.player.ui
 
 import androidx.activity.compose.BackHandler
+import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -62,7 +76,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -71,9 +84,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -95,23 +107,25 @@ fun NowPlayingScreen(model: PlayerViewModel, state: PlayerUiState, onClose: () -
     val user by model.app.userData.flow.collectAsState()
     val overlay = LocalOverlay.current
     var panel by rememberSaveable { mutableStateOf(Panel.NONE) }
-    var pull by remember { mutableFloatStateOf(0f) }
+    val pull = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
 
     BackHandler { if (panel != Panel.NONE) panel = Panel.NONE else onClose() }
 
     Surface(
         Modifier
             .fillMaxSize()
-            .offset { IntOffset(0, pull.roundToInt()) }
-            // Pull down to close.
+            .offset { IntOffset(0, pull.value.roundToInt()) }
+            // Pull down to close; a short pull springs back.
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragEnd = {
-                        if (pull > 180.dp.toPx()) onClose()
-                        pull = 0f
+                        // When closing, the exit animation continues from where the finger left.
+                        if (pull.value > 150.dp.toPx()) onClose()
+                        else scope.launch { pull.animateTo(0f, spring()) }
                     },
-                    onDragCancel = { pull = 0f },
-                ) { _, delta -> pull = (pull + delta).coerceAtLeast(0f) }
+                    onDragCancel = { scope.launch { pull.animateTo(0f, spring()) } },
+                ) { _, delta -> scope.launch { pull.snapTo((pull.value + delta).coerceAtLeast(0f)) } }
             },
         color = MaterialTheme.colorScheme.background,
     ) {
@@ -139,10 +153,20 @@ fun NowPlayingScreen(model: PlayerViewModel, state: PlayerUiState, onClose: () -
                 }
 
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    when (panel) {
-                        Panel.NONE -> SwipeableArtwork(model, track, state.isPlaying)
-                        Panel.QUEUE -> QueuePanel(model, state)
-                        Panel.LYRICS -> LyricsPanel(model, track)
+                    AnimatedContent(
+                        panel,
+                        transitionSpec = {
+                            (fadeIn(tween(300, delayMillis = 60)) + scaleIn(tween(350), initialScale = 0.94f)) togetherWith
+                                fadeOut(tween(150))
+                        },
+                        contentAlignment = Alignment.Center,
+                        label = "panel",
+                    ) { shown ->
+                        when (shown) {
+                            Panel.NONE -> SwipeableArtwork(model, track, state.isPlaying)
+                            Panel.QUEUE -> QueuePanel(model, state)
+                            Panel.LYRICS -> LyricsPanel(model, track)
+                        }
                     }
                 }
 
@@ -169,23 +193,10 @@ fun NowPlayingScreen(model: PlayerViewModel, state: PlayerUiState, onClose: () -
                     }
                 }
 
-                val duration = state.durationMs.coerceAtLeast(1)
-                var preview by remember { mutableStateOf<Float?>(null) }
-                BigSlider(
-                    state.positionMs.toFloat() / duration,
-                    onChange = { preview = it },
-                    onDone = {
-                        model.seekTo((it * duration).toLong())
-                        preview = null
-                    },
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatTime(preview?.let { (it * duration).toLong() } ?: state.positionMs))
-                    Text(formatTime(state.durationMs))
-                }
+                SongLine(model, state.isPlaying)
 
                 // The queue and the lyrics need the room that these take.
-                if (panel == Panel.NONE) {
+                AnimatedVisibility(panel == Panel.NONE) {
                     Column(
                         Modifier.padding(top = 6.dp).glassPane(22).padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -198,19 +209,7 @@ fun NowPlayingScreen(model: PlayerViewModel, state: PlayerUiState, onClose: () -
                 Spacer(Modifier.height(14.dp))
                 Controls(model, state)
 
-                if (panel == Panel.NONE) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.AutoMirrored.Rounded.VolumeDown, null)
-                        BigSlider(
-                            state.volume,
-                            Modifier.weight(1f).padding(horizontal = 12.dp),
-                            height = 12.dp,
-                            onChange = model::setVolume,
-                            onDone = model::setVolume,
-                        )
-                        Icon(Icons.AutoMirrored.Rounded.VolumeUp, "Громкость")
-                    }
-                }
+                AnimatedVisibility(panel == Panel.NONE) { VolumeRow(model) }
 
                 val sleep by SleepTimer.flow.collectAsState()
                 Row(
@@ -239,11 +238,94 @@ fun NowPlayingScreen(model: PlayerViewModel, state: PlayerUiState, onClose: () -
     }
 }
 
-/** The cover of the current track, heavily blurred and dimmed. */
+/** Position updates stay inside this composable. */
+@Composable
+private fun SongLine(model: PlayerViewModel, playing: Boolean) {
+    val progress by model.progress.collectAsState()
+    val duration = progress.durationMs.coerceAtLeast(1)
+    var preview by remember { mutableStateOf<Float?>(null) }
+    WavySeekBar(
+        progress.positionMs.toFloat() / duration,
+        playing,
+        onChange = { preview = it },
+        onDone = {
+            model.seekTo((it * duration).toLong())
+            preview = null
+        },
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(formatTime(preview?.let { (it * duration).toLong() } ?: progress.positionMs))
+        Text(formatTime(progress.durationMs))
+    }
+}
+
+@Composable
+private fun VolumeRow(model: PlayerViewModel) {
+    val progress by model.progress.collectAsState()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.AutoMirrored.Rounded.VolumeDown, null)
+        BigSlider(
+            progress.volume,
+            Modifier.weight(1f).padding(horizontal = 12.dp),
+            height = 12.dp,
+            onChange = model::setVolume,
+            onDone = model::setVolume,
+        )
+        Icon(Icons.AutoMirrored.Rounded.VolumeUp, "Громкость")
+    }
+}
+
+/** The cover of the current track, softened and dimmed. */
 @Composable
 fun Backdrop(track: Track?, dim: Float) {
-    Artwork(track, Modifier.fillMaxSize().blur(90.dp), 0.dp)
+    val context = LocalContext.current
+    // Blurred once on a tiny copy and stretched: no per-frame blur on the whole screen.
+    val soft by produceState<ImageBitmap?>(null, track?.id) {
+        value = track?.let { loadArtwork(context, it) }
+            ?.let { withContext(Dispatchers.Default) { soften(it).asImageBitmap() } }
+    }
+    Crossfade(soft, Modifier.fillMaxSize(), tween(600), label = "backdrop") { image ->
+        if (image != null) {
+            Image(
+                image,
+                null,
+                Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
+            )
+        }
+    }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = dim)))
+}
+
+private fun soften(source: Bitmap): Bitmap {
+    val readable = if (source.config == Bitmap.Config.HARDWARE) {
+        source.copy(Bitmap.Config.ARGB_8888, false) ?: return source
+    } else {
+        source
+    }
+    val side = 32
+    val small = Bitmap.createScaledBitmap(readable, side, side, true)
+    var pixels = IntArray(side * side).also { small.getPixels(it, 0, side, 0, 0, side, side) }
+    repeat(3) {
+        pixels = IntArray(side * side) { index ->
+            var r = 0
+            var g = 0
+            var b = 0
+            var count = 0
+            for (dy in -2..2) for (dx in -2..2) {
+                val x = (index % side + dx).coerceIn(0, side - 1)
+                val y = (index / side + dy).coerceIn(0, side - 1)
+                val color = pixels[y * side + x]
+                r += Color.red(color)
+                g += Color.green(color)
+                b += Color.blue(color)
+                count++
+            }
+            Color.rgb(r / count, g / count, b / count)
+        }
+    }
+    return Bitmap.createBitmap(pixels, side, side, Bitmap.Config.ARGB_8888)
 }
 
 /** Swipe left for the next track, right for the previous one. */
@@ -269,8 +351,14 @@ private fun SwipeableArtwork(model: PlayerViewModel, track: Track?, playing: Boo
                 ) { _, delta -> scope.launch { offset.snapTo(offset.value + delta) } }
             },
     ) {
-        AnimatedContent(track, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "track") {
-            Artwork(it, Modifier.aspectRatio(1f), 48.dp)
+        AnimatedContent(
+            track,
+            transitionSpec = {
+                (fadeIn(tween(350)) + scaleIn(tween(350), initialScale = 0.9f)) togetherWith fadeOut(tween(200))
+            },
+            label = "track",
+        ) {
+            Artwork(it, Modifier.aspectRatio(1f), 48.dp, ART_LARGE)
         }
     }
 }
@@ -313,7 +401,7 @@ private fun QueuePanel(model: PlayerViewModel, state: PlayerUiState) {
             val track = queue[index]
             ListItem(
                 modifier = Modifier.clickable { model.jumpTo(index) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                colors = ListItemDefaults.colors(containerColor = ComposeColor.Transparent),
                 headlineContent = {
                     Text(
                         track.title,

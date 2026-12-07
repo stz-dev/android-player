@@ -4,7 +4,23 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.LruCache
 import android.util.Size
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import java.io.FileNotFoundException
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -63,23 +79,42 @@ import dev.stz.player.library.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val artCache = object : LruCache<Long, Bitmap>(32 * 1024 * 1024) {
-    override fun sizeOf(key: Long, value: Bitmap) = value.byteCount
+private const val TWO_PI = (2 * PI).toFloat()
+
+/** Decoded sizes: list rows, grid cards, the player. */
+const val ART_SMALL = 192
+const val ART_MEDIUM = 400
+const val ART_LARGE = 800
+
+private data class ArtKey(val albumId: Long, val pixels: Int)
+
+private val artCache = object : LruCache<ArtKey, Bitmap>(48 * 1024 * 1024) {
+    override fun sizeOf(key: ArtKey, value: Bitmap) = value.byteCount
 }
 
-suspend fun loadArtwork(context: Context, track: Track): Bitmap? =
-    artCache.get(track.albumId) ?: withContext(Dispatchers.IO) {
+// Albums known to have no cover, so that scrolling does not retry them.
+private val withoutArt: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+
+fun forgetMissingArtwork() = withoutArt.clear()
+
+suspend fun loadArtwork(context: Context, track: Track, pixels: Int = ART_SMALL): Bitmap? {
+    val key = ArtKey(track.albumId, pixels)
+    artCache.get(key)?.let { return it }
+    if (track.albumId in withoutArt) return null
+    return withContext(Dispatchers.IO) {
         // Files without a cover throw; they get the placeholder.
-        runCatching { context.contentResolver.loadThumbnail(track.uri, Size(600, 600), null) }
+        runCatching { context.contentResolver.loadThumbnail(track.uri, Size(pixels, pixels), null) }
+            .onFailure { if (it is FileNotFoundException) withoutArt.add(track.albumId) }
             .getOrNull()
-            ?.also { artCache.put(track.albumId, it) }
+            ?.also { artCache.put(key, it) }
     }
+}
 
 @Composable
-fun Artwork(track: Track?, modifier: Modifier = Modifier, corner: Dp = 16.dp) {
+fun Artwork(track: Track?, modifier: Modifier = Modifier, corner: Dp = 16.dp, pixels: Int = ART_SMALL) {
     val context = LocalContext.current
-    val bitmap by produceState(track?.let { artCache.get(it.albumId) }, track?.id) {
-        value = track?.let { loadArtwork(context, it) }
+    val bitmap by produceState(track?.let { artCache.get(ArtKey(it.albumId, pixels)) }, track?.id, pixels) {
+        value = track?.let { loadArtwork(context, it, pixels) }
     }
     Box(
         modifier
@@ -154,7 +189,7 @@ fun TrackCard(model: PlayerViewModel, track: Track, active: Boolean, playlistId:
             .combinedClickable(onClick = onClick, onLongClick = { overlay.show { TrackMenu(model, track, playlistId) } }),
     ) {
         Box {
-            Artwork(track, Modifier.fillMaxWidth().aspectRatio(1f), 22.dp)
+            Artwork(track, Modifier.fillMaxWidth().aspectRatio(1f), 22.dp, ART_MEDIUM)
             val badge = qualityBadge(model, track)
             if (badge.isNotEmpty()) {
                 Text(
@@ -256,6 +291,91 @@ fun NameForm(label: String, initial: String, button: String, onDone: (String) ->
     }
 }
 
+/** Tap or drag along the width. [onDrag] gets null when the finger lifts. */
+@Composable
+private fun Modifier.slideGestures(onDrag: (Float?) -> Unit, onDone: (Float) -> Unit): Modifier {
+    val drag by rememberUpdatedState(onDrag)
+    val done by rememberUpdatedState(onDone)
+    return pointerInput(Unit) {
+        detectTapGestures { done((it.x / size.width).coerceIn(0f, 1f)) }
+    }.pointerInput(Unit) {
+        var last = 0f
+        detectHorizontalDragGestures(
+            onDragEnd = {
+                done(last)
+                drag(null)
+            },
+            onDragCancel = { drag(null) },
+        ) { event, _ ->
+            last = (event.position.x / size.width).coerceIn(0f, 1f)
+            drag(last)
+        }
+    }
+}
+
+/** The song line: a travelling wave while playing, straight when paused or being dragged. */
+@Composable
+fun WavySeekBar(value: Float, playing: Boolean, onChange: (Float) -> Unit, onDone: (Float) -> Unit) {
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val amplitude by animateDpAsState(if (playing && drag == null) 4.dp else 0.dp, tween(400), label = "wave")
+    var phase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(playing) {
+        if (!playing) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                phase = (phase + (now - last) / 1e9f * TWO_PI) % TWO_PI
+                last = now
+            }
+        }
+    }
+    val active = MaterialTheme.colorScheme.primary
+    val rest = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+    // The phase is read only while drawing, so the animation never recomposes anything.
+    Canvas(
+        Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .slideGestures(
+                onDrag = {
+                    drag = it
+                    if (it != null) onChange(it)
+                },
+                onDone = onDone,
+            ),
+    ) {
+        val stroke = 7.dp.toPx()
+        val edge = stroke / 2
+        val gap = 10.dp.toPx()
+        val wave = 36.dp.toPx()
+        val y = center.y
+        val x = edge + (size.width - stroke) * (drag ?: value).coerceIn(0f, 1f)
+        fun waveY(at: Float) = y + amplitude.toPx() * sin(at / wave * TWO_PI - phase)
+
+        if (x - gap > edge) {
+            val path = Path().apply {
+                moveTo(edge, waveY(edge))
+                var at = edge
+                while (at < x - gap) {
+                    at = minOf(at + 3f, x - gap)
+                    lineTo(at, waveY(at))
+                }
+            }
+            drawPath(path, active, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        if (x + gap < size.width - edge) {
+            drawLine(rest, Offset(x + gap, y), Offset(size.width - edge, y), stroke, StrokeCap.Round)
+        }
+        val thumb = androidx.compose.ui.geometry.Size(6.dp.toPx(), 32.dp.toPx())
+        drawRoundRect(
+            active,
+            topLeft = Offset(x - thumb.width / 2, y - thumb.height / 2),
+            size = thumb,
+            cornerRadius = CornerRadius(thumb.width / 2),
+        )
+    }
+}
+
 /** Thick rounded slider. [onDone] receives the value once the finger lifts. */
 @Composable
 fun BigSlider(
@@ -266,29 +386,18 @@ fun BigSlider(
     onDone: (Float) -> Unit,
 ) {
     var drag by remember { mutableStateOf<Float?>(null) }
-    val change by rememberUpdatedState(onChange)
-    val done by rememberUpdatedState(onDone)
     val shown = (drag ?: value).coerceIn(0f, 1f)
     Box(
         modifier
             .fillMaxWidth()
             .height(48.dp)
-            .pointerInput(Unit) {
-                detectTapGestures { done((it.x / size.width).coerceIn(0f, 1f)) }
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        drag?.let { done(it) }
-                        drag = null
-                    },
-                    onDragCancel = { drag = null },
-                ) { event, _ ->
-                    val position = (event.position.x / size.width).coerceIn(0f, 1f)
-                    drag = position
-                    change(position)
-                }
-            },
+            .slideGestures(
+                onDrag = {
+                    drag = it
+                    if (it != null) onChange(it)
+                },
+                onDone = onDone,
+            ),
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(

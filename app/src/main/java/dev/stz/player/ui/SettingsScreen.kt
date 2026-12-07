@@ -172,7 +172,7 @@ fun StatsScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> Un
     val user by model.app.userData.flow.collectAsState()
     val all by model.allTracks.collectAsState()
     val overlay = LocalOverlay.current
-    val byId = all.associateBy { it.id }
+    val byId = remember(all) { all.associateBy { it.id } }
     val played = user.stats.mapNotNull { (id, stat) -> byId[id]?.let { it to stat } }
     val topTracks = played.filter { it.second.plays > 0 }.sortedByDescending { it.second.plays }.take(10)
     val topArtists = played

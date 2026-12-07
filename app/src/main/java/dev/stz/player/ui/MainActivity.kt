@@ -12,7 +12,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
@@ -69,6 +84,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { model.poll() }
+        }
         setContent {
             val prefs by model.app.settings.flow.collectAsState()
             val state by model.state.collectAsState()
@@ -116,6 +134,8 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
     var playerOpen by rememberSaveable { mutableStateOf(false) }
     val barHaze = rememberHazeState()
     val dialogHaze = rememberHazeState()
+    // Keeps scroll positions and search text of the screens while moving between them.
+    val screens = rememberSaveableStateHolder()
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box {
@@ -143,20 +163,42 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
                         } else {
                             val back = { sub = null }
                             BackHandler(sub != null) { sub = null }
-                            when (sub) {
-                                SubPage.OUTPUT -> OutputScreen(model, padding, back)
-                                SubPage.STATS -> StatsScreen(model, padding, back)
-                                SubPage.FOLDERS -> FoldersScreen(model, padding, back)
-                                null -> when (page) {
-                                    Page.HOME -> HomeScreen(model, tracks, state, padding) { sub = it }
-                                    Page.LIBRARY -> LibraryScreen(model, tracks, state, padding)
-                                    Page.SETTINGS -> SettingsScreen(model, padding) { sub = it }
+                            AnimatedContent(
+                                targetState = page to sub,
+                                transitionSpec = {
+                                    val (fromPage, fromSub) = initialState
+                                    val (toPage, toSub) = targetState
+                                    // Going deeper or to a tab on the right moves forward.
+                                    val forward = if (fromPage == toPage) fromSub == null else toPage > fromPage
+                                    val sign = if (forward) 1 else -1
+                                    (slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { sign * it / 5 } +
+                                        fadeIn(tween(280, delayMillis = 70))) togetherWith
+                                        (slideOutHorizontally(tween(380, easing = FastOutSlowInEasing)) { -sign * it / 5 } +
+                                            fadeOut(tween(140)))
+                                },
+                                label = "screen",
+                            ) { (shownPage, shownSub) ->
+                                screens.SaveableStateProvider("$shownPage/$shownSub") {
+                                    when (shownSub) {
+                                        SubPage.OUTPUT -> OutputScreen(model, padding, back)
+                                        SubPage.STATS -> StatsScreen(model, padding, back)
+                                        SubPage.FOLDERS -> FoldersScreen(model, padding, back)
+                                        null -> when (shownPage) {
+                                            Page.HOME -> HomeScreen(model, tracks, state, padding) { sub = it }
+                                            Page.LIBRARY -> LibraryScreen(model, tracks, state, padding)
+                                            Page.SETTINGS -> SettingsScreen(model, padding) { sub = it }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                AnimatedVisibility(playerOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
+                AnimatedVisibility(
+                    playerOpen,
+                    enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 350f)) { it } + fadeIn(tween(200)),
+                    exit = slideOutVertically(tween(320, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(320)),
+                ) {
                     NowPlayingScreen(model, state) { playerOpen = false }
                 }
             }
@@ -174,10 +216,12 @@ private fun BottomPanel(
     onPage: (Page) -> Unit,
     onOpenPlayer: () -> Unit,
 ) {
-    Column(Modifier.frosted(haze)) {
+    val progress = model.progress.collectAsState()
+    Column(Modifier.frosted(haze).animateContentSize()) {
         state.current?.let { track ->
             LinearProgressIndicator(
-                progress = { state.positionMs.toFloat() / state.durationMs.coerceAtLeast(1) },
+                // Read inside the lambda: only the line redraws.
+                progress = { progress.value.positionMs.toFloat() / progress.value.durationMs.coerceAtLeast(1) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
             Row(
