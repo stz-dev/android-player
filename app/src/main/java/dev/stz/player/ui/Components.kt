@@ -1,5 +1,9 @@
 package dev.stz.player.ui
 
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.translate
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.LruCache
@@ -92,6 +96,8 @@ private val artCache = object : LruCache<ArtKey, Bitmap>(48 * 1024 * 1024) {
     override fun sizeOf(key: ArtKey, value: Bitmap) = value.byteCount
 }
 
+private val coverEdge = litEdge(0.26f)
+
 // Albums known to have no cover, so that scrolling does not retry them.
 private val withoutArt: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
@@ -111,15 +117,30 @@ suspend fun loadArtwork(context: Context, track: Track, pixels: Int = ART_SMALL)
 }
 
 @Composable
-fun Artwork(track: Track?, modifier: Modifier = Modifier, corner: Dp = 16.dp, pixels: Int = ART_SMALL) {
+fun Artwork(
+    track: Track?,
+    modifier: Modifier = Modifier,
+    corner: Dp = 16.dp,
+    pixels: Int = ART_SMALL,
+    /** Size of the shadow under the cover; 0 keeps it flat, as in long lists. */
+    lift: Dp = 0.dp,
+) {
     val context = LocalContext.current
     val bitmap by produceState(track?.let { artCache.get(ArtKey(it.albumId, pixels)) }, track?.id, pixels) {
         value = track?.let { loadArtwork(context, it, pixels) }
     }
+    val shape = RoundedCornerShape(corner)
+    val shadow = if (lift > 0.dp) {
+        Modifier.softShadow(corner, blur = lift, offsetY = lift / 2, alpha = 0.5f)
+    } else {
+        Modifier
+    }
     Box(
         modifier
-            .clip(RoundedCornerShape(corner))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            .then(shadow)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .border(1.dp, coverEdge, shape),
         contentAlignment = Alignment.Center,
     ) {
         val image = bitmap
@@ -189,13 +210,20 @@ fun TrackCard(model: PlayerViewModel, track: Track, active: Boolean, playlistId:
             .combinedClickable(onClick = onClick, onLongClick = { overlay.show { TrackMenu(model, track, playlistId) } }),
     ) {
         Box {
-            Artwork(track, Modifier.fillMaxWidth().aspectRatio(1f), 22.dp, ART_MEDIUM)
+            Artwork(track, Modifier.fillMaxWidth().aspectRatio(1f), 22.dp, ART_MEDIUM, lift = 10.dp)
             val badge = qualityBadge(model, track)
             if (badge.isNotEmpty()) {
                 Text(
                     badge,
-                    Modifier.padding(8.dp).glassPane(10).padding(horizontal = 8.dp, vertical = 3.dp),
+                    // White on a dark plate: readable on any cover in both themes.
+                    Modifier
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .border(1.dp, coverEdge, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                     style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
                 )
             }
         }
@@ -330,7 +358,9 @@ fun WavySeekBar(value: Float, playing: Boolean, onChange: (Float) -> Unit, onDon
         }
     }
     val active = MaterialTheme.colorScheme.primary
-    val rest = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+    val rest = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
+    // One path for all frames, so that the animation allocates nothing big.
+    val path = remember { Path() }
     // The phase is read only while drawing, so the animation never recomposes anything.
     Canvas(
         Modifier
@@ -353,20 +383,28 @@ fun WavySeekBar(value: Float, playing: Boolean, onChange: (Float) -> Unit, onDon
         fun waveY(at: Float) = y + amplitude.toPx() * sin(at / wave * TWO_PI - phase)
 
         if (x - gap > edge) {
-            val path = Path().apply {
-                moveTo(edge, waveY(edge))
-                var at = edge
-                while (at < x - gap) {
-                    at = minOf(at + 3f, x - gap)
-                    lineTo(at, waveY(at))
-                }
+            path.rewind()
+            path.moveTo(edge, waveY(edge))
+            val step = 2.dp.toPx()
+            var at = edge
+            while (at < x - gap) {
+                at = minOf(at + step, x - gap)
+                path.lineTo(at, waveY(at))
             }
-            drawPath(path, active, style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            val line = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            translate(top = 3.dp.toPx()) { drawPath(path, Color.Black.copy(alpha = 0.22f), style = line) }
+            drawPath(path, active, style = line)
         }
         if (x + gap < size.width - edge) {
             drawLine(rest, Offset(x + gap, y), Offset(size.width - edge, y), stroke, StrokeCap.Round)
         }
         val thumb = androidx.compose.ui.geometry.Size(6.dp.toPx(), 32.dp.toPx())
+        drawRoundRect(
+            Color.Black.copy(alpha = 0.25f),
+            topLeft = Offset(x - thumb.width / 2, y - thumb.height / 2 + 3.dp.toPx()),
+            size = thumb,
+            cornerRadius = CornerRadius(thumb.width / 2),
+        )
         drawRoundRect(
             active,
             topLeft = Offset(x - thumb.width / 2, y - thumb.height / 2),
@@ -407,7 +445,14 @@ fun BigSlider(
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)),
         ) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(shown).background(MaterialTheme.colorScheme.primary))
+            val fill = MaterialTheme.colorScheme.primary
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(shown)
+                    .clip(CircleShape)
+                    .background(Brush.verticalGradient(listOf(lerp(fill, Color.White, 0.3f), fill))),
+            )
         }
     }
 }

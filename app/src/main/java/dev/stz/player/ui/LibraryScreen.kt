@@ -114,15 +114,24 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
         }
     }
     val playlist = if (tab == LibraryTab.PLAYLISTS) user.playlists.firstOrNull { it.id.toString() == group } else null
-    val shown = when {
-        playlist != null -> {
-            val byId = found.associateBy { it.id }
-            playlist.trackIds.mapNotNull { byId[it] }
+    val shown = remember(found, sorted, playlist, group, tab) {
+        when {
+            playlist != null -> {
+                val byId = found.associateBy { it.id }
+                playlist.trackIds.mapNotNull { byId[it] }
+            }
+            group != null -> sorted.filter { keyOf(it) == group }
+            else -> sorted
         }
-        group != null -> sorted.filter { keyOf(it) == group }
-        else -> sorted
     }
     val showTracks = tab == LibraryTab.SONGS || (group != null && (tab != LibraryTab.PLAYLISTS || playlist != null))
+    val groups = remember(found, tab, showTracks) {
+        if (showTracks || tab == LibraryTab.PLAYLISTS) {
+            emptyList()
+        } else {
+            found.groupBy(keyOf).toSortedMap(String.CASE_INSENSITIVE_ORDER).entries.toList()
+        }
+    }
 
     val haze = rememberHazeState()
     val gridState = rememberLazyGridState()
@@ -230,7 +239,7 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
             }
 
             if (showTracks) {
-                items(shown.size, key = { shown[it].id }) { index ->
+                items(shown.size, key = { shown[it].id }, contentType = { prefs.grid }) { index ->
                     val track = shown[index]
                     val active = track.id == state.current?.id
                     // Items glide to their new places when sorting or filtering.
@@ -265,7 +274,6 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
                     )
                 }
             } else {
-                val groups = found.groupBy(keyOf).toSortedMap(String.CASE_INSENSITIVE_ORDER).entries.toList()
                 items(groups.size, span = { GridItemSpan(maxLineSpan) }) { index ->
                     val (name, songs) = groups[index]
                     ListItem(

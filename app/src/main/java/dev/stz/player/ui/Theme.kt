@@ -1,8 +1,6 @@
 package dev.stz.player.ui
 
 import android.graphics.Bitmap
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -11,6 +9,12 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.lerp
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
@@ -41,62 +45,76 @@ private fun seedOf(bitmap: Bitmap): Seed? {
 }
 
 private fun scheme(seed: Seed, dark: Boolean): ColorScheme {
-    val h = seed.hue
-    val s = seed.saturation
-    // A grey cover stays grey instead of turning into an arbitrary colour.
-    val tint = minOf(s, 0.14f)
-    fun accent(saturation: Float, lightness: Float) = Color.hsl(h, saturation.coerceIn(0f, 1f), lightness)
-    fun neutral(lightness: Float) = Color.hsl(h, tint, lightness)
-    return if (dark) {
-        darkColorScheme(
-            primary = accent(s, 0.80f),
-            onPrimary = accent(s, 0.16f),
-            primaryContainer = accent(s * 0.6f, 0.30f),
-            onPrimaryContainer = accent(s, 0.92f),
-            secondary = accent(s * 0.4f, 0.78f),
-            onSecondary = accent(s * 0.4f, 0.18f),
-            secondaryContainer = accent(s * 0.35f, 0.27f),
-            onSecondaryContainer = accent(s * 0.5f, 0.92f),
-            background = neutral(0.07f),
-            onBackground = neutral(0.92f),
-            surface = neutral(0.07f),
-            onSurface = neutral(0.92f),
-            surfaceVariant = neutral(0.22f),
-            onSurfaceVariant = neutral(0.76f),
-            surfaceContainerLowest = neutral(0.05f),
-            surfaceContainerLow = neutral(0.10f),
-            surfaceContainer = neutral(0.12f),
-            surfaceContainerHigh = neutral(0.16f),
-            surfaceContainerHighest = neutral(0.21f),
-            outline = neutral(0.55f),
-            outlineVariant = neutral(0.28f),
-        )
-    } else {
-        lightColorScheme(
-            primary = accent(s, 0.36f),
-            onPrimary = Color.White,
-            primaryContainer = accent(s, 0.86f),
-            onPrimaryContainer = accent(s, 0.14f),
-            secondary = accent(s * 0.4f, 0.38f),
-            onSecondary = Color.White,
-            secondaryContainer = accent(s * 0.5f, 0.88f),
-            onSecondaryContainer = accent(s * 0.5f, 0.16f),
-            background = neutral(0.97f),
-            onBackground = neutral(0.10f),
-            surface = neutral(0.97f),
-            onSurface = neutral(0.10f),
-            surfaceVariant = neutral(0.88f),
-            onSurfaceVariant = neutral(0.30f),
-            surfaceContainerLowest = Color.White,
-            surfaceContainerLow = neutral(0.95f),
-            surfaceContainer = neutral(0.93f),
-            surfaceContainerHigh = neutral(0.91f),
-            surfaceContainerHighest = neutral(0.88f),
-            outline = neutral(0.48f),
-            outlineVariant = neutral(0.78f),
-        )
-    }
+    val r = roles(seed.hue, seed.saturation, dark)
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = Color(r.primary),
+        onPrimary = Color(r.onPrimary),
+        primaryContainer = Color(r.primaryContainer),
+        onPrimaryContainer = Color(r.onPrimaryContainer),
+        secondary = Color(r.secondary),
+        onSecondary = Color(r.onSecondary),
+        secondaryContainer = Color(r.secondaryContainer),
+        onSecondaryContainer = Color(r.onSecondaryContainer),
+        tertiary = Color(r.primary),
+        onTertiary = Color(r.onPrimary),
+        surfaceTint = Color(r.primary),
+        background = Color(r.background),
+        onBackground = Color(r.onSurface),
+        surface = Color(r.background),
+        onSurface = Color(r.onSurface),
+        surfaceVariant = Color(r.surfaceVariant),
+        onSurfaceVariant = Color(r.onSurfaceVariant),
+        surfaceContainerLowest = Color(r.containerLowest),
+        surfaceContainerLow = Color(r.containerLow),
+        surfaceContainer = Color(r.container),
+        surfaceContainerHigh = Color(r.containerHigh),
+        surfaceContainerHighest = Color(r.containerHighest),
+        outline = Color(r.outline),
+        outlineVariant = Color(r.outlineVariant),
+    )
 }
+
+private fun mix(from: ColorScheme, to: ColorScheme, t: Float): ColorScheme {
+    fun blend(role: ColorScheme.() -> Color) = lerp(from.role(), to.role(), t)
+    return to.copy(
+        primary = blend { primary },
+        onPrimary = blend { onPrimary },
+        primaryContainer = blend { primaryContainer },
+        onPrimaryContainer = blend { onPrimaryContainer },
+        secondary = blend { secondary },
+        secondaryContainer = blend { secondaryContainer },
+        onSecondaryContainer = blend { onSecondaryContainer },
+        background = blend { background },
+        onBackground = blend { onBackground },
+        surface = blend { surface },
+        onSurface = blend { onSurface },
+        onSurfaceVariant = blend { onSurfaceVariant },
+        surfaceContainer = blend { surfaceContainer },
+        surfaceContainerHigh = blend { surfaceContainerHigh },
+        surfaceContainerHighest = blend { surfaceContainerHighest },
+    )
+}
+
+/**
+ * Moves to the new colours in a few steps. A new colour scheme redraws the whole app,
+ * so animating it on every frame would cost far more than it shows.
+ */
+@Composable
+private fun glide(target: ColorScheme): ColorScheme {
+    var shown by remember { mutableStateOf(target) }
+    LaunchedEffect(target) {
+        val from = shown
+        if (from === target) return@LaunchedEffect
+        for (step in 1..COLOR_STEPS) {
+            delay(60)
+            shown = mix(from, target, step / COLOR_STEPS.toFloat())
+        }
+    }
+    return shown
+}
+
+private const val COLOR_STEPS = 6
 
 @Composable
 fun isDark(mode: ThemeMode): Boolean = when (mode) {
@@ -108,22 +126,20 @@ fun isDark(mode: ThemeMode): Boolean = when (mode) {
 @Composable
 fun AppTheme(accent: Accent, dark: Boolean, track: Track?, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val artworkSeed by produceState<Seed?>(null, track?.id) {
-        value = track?.let { loadArtwork(context, it) }?.let { withContext(Dispatchers.Default) { seedOf(it) } }
+    val artworkSeed by produceState<Seed?>(null, track?.id, accent) {
+        value = if (accent != Accent.ARTWORK) {
+            null
+        } else {
+            track?.let { loadArtwork(context, it) }?.let { withContext(Dispatchers.Default) { seedOf(it) } }
+        }
     }
-    val hue = accent.hue
-    val target = when {
-        hue != null -> scheme(Seed(hue, 0.6f), dark)
-        accent == Accent.ARTWORK && artworkSeed != null -> scheme(artworkSeed!!, dark)
-        dark -> dynamicDarkColorScheme(context)
-        else -> dynamicLightColorScheme(context)
+    val seed = accent.hue?.let { Seed(it, 0.6f) } ?: artworkSeed
+    val target = remember(seed, dark, context) {
+        when {
+            seed != null -> scheme(seed, dark)
+            dark -> dynamicDarkColorScheme(context)
+            else -> dynamicLightColorScheme(context)
+        }
     }
-    // The most visible colours glide when the track changes.
-    val primary by animateColorAsState(target.primary, tween(600), label = "primary")
-    val container by animateColorAsState(target.primaryContainer, tween(600), label = "container")
-    val background by animateColorAsState(target.background, tween(600), label = "background")
-    MaterialTheme(
-        colorScheme = target.copy(primary = primary, primaryContainer = container, background = background),
-        content = content,
-    )
+    MaterialTheme(colorScheme = glide(target), content = content)
 }

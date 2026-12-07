@@ -38,17 +38,17 @@ jobs:
         run: gradle :app:testDebugUnitTest :app:assembleRelease --stacktrace
 
       - name: Name the APK
-        run: cp app/build/outputs/apk/release/app-release.apk glass-player.apk
+        run: cp app/build/outputs/apk/release/app-release.apk lucen.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: glass-player
-          path: glass-player.apk
+          name: lucen
+          path: lucen.apk
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "build-${{ github.run_number }}" glass-player.apk
+          gh release create "build-${{ github.run_number }}" lucen.apk
           --title "Сборка ${{ github.run_number }}"
           --notes "Сборка из ${{ github.sha }}"

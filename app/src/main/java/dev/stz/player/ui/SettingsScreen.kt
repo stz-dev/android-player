@@ -154,7 +154,9 @@ private fun <T> Choice(title: String, options: List<T>, selected: T, label: (T) 
 fun FoldersScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> Unit) {
     val prefs by model.app.settings.flow.collectAsState()
     val all by model.allTracks.collectAsState()
-    val folders = all.groupingBy { it.folder }.eachCount().toSortedMap(String.CASE_INSENSITIVE_ORDER).entries.toList()
+    val folders = remember(all) {
+        all.groupingBy { it.folder }.eachCount().toSortedMap(String.CASE_INSENSITIVE_ORDER).entries.toList()
+    }
     GlassScreen("Папки", padding, onBack) {
         items(folders.size) { index ->
             val (folder, count) = folders[index]
@@ -173,12 +175,18 @@ fun StatsScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> Un
     val all by model.allTracks.collectAsState()
     val overlay = LocalOverlay.current
     val byId = remember(all) { all.associateBy { it.id } }
-    val played = user.stats.mapNotNull { (id, stat) -> byId[id]?.let { it to stat } }
-    val topTracks = played.filter { it.second.plays > 0 }.sortedByDescending { it.second.plays }.take(10)
-    val topArtists = played
-        .groupBy { it.first.artist }
-        .mapValues { (_, songs) -> songs.sumOf { it.second.listenedMs } }
-        .entries.sortedByDescending { it.value }.take(10)
+    val played = remember(byId, user.stats) {
+        user.stats.mapNotNull { (id, stat) -> byId[id]?.let { it to stat } }
+    }
+    val topTracks = remember(played) {
+        played.filter { it.second.plays > 0 }.sortedByDescending { it.second.plays }.take(10)
+    }
+    val topArtists = remember(played) {
+        played
+            .groupBy { it.first.artist }
+            .mapValues { (_, songs) -> songs.sumOf { it.second.listenedMs } }
+            .entries.sortedByDescending { it.value }.take(10)
+    }
     val total = user.stats.values.sumOf { it.listenedMs }
     val plays = user.stats.values.sumOf { it.plays }
 

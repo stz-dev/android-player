@@ -72,12 +72,15 @@ fun HomeScreen(
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Artwork(track, Modifier.size(96.dp), 22.dp)
+                    Artwork(track, Modifier.size(96.dp), 22.dp, ART_MEDIUM, lift = 12.dp)
                     Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
                         Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
                         Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    FilledIconButton(onClick = model::togglePlay, Modifier.size(60.dp)) {
+                    FilledIconButton(
+                        onClick = model::togglePlay,
+                        Modifier.size(60.dp).raised(30.dp, MaterialTheme.colorScheme.primary),
+                    ) {
                         Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Играть или пауза")
                     }
                 }

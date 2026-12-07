@@ -1,5 +1,10 @@
 package dev.stz.player.ui
 
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -137,11 +142,18 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
     // Keeps scroll positions and search text of the screens while moving between them.
     val screens = rememberSaveableStateHolder()
 
+    val player = remember { MutableTransitionState(playerOpen) }
+    player.targetState = playerOpen
+    var pulled by remember { mutableStateOf(false) }
+    // What lies under a fully open player is not drawn at all: no blur, no overdraw.
+    val covered = player.currentState && player.targetState && player.isIdle && !pulled
+
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box {
             // Everything a dialog may blur.
             Box(Modifier.fillMaxSize().hazeSource(dialogHaze)) {
                 Scaffold(
+                    modifier = Modifier.drawWithContent { if (!covered) drawContent() },
                     containerColor = Color.Transparent,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     bottomBar = {
@@ -150,7 +162,7 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
                 ) { padding ->
                     // Content runs under the bottom panel so the panel has something to blur.
                     Box(Modifier.fillMaxSize().hazeSource(barHaze)) {
-                        Backdrop(state.current, 0.82f)
+                        Backdrop(state.current, player = false)
                         if (!granted) {
                             Column(
                                 Modifier.fillMaxSize().padding(32.dp),
@@ -195,11 +207,11 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
                     }
                 }
                 AnimatedVisibility(
-                    playerOpen,
+                    player,
                     enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 350f)) { it } + fadeIn(tween(200)),
                     exit = slideOutVertically(tween(320, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(320)),
                 ) {
-                    NowPlayingScreen(model, state) { playerOpen = false }
+                    NowPlayingScreen(model, state, onPulled = { pulled = it }) { playerOpen = false }
                 }
             }
             OverlayHost(overlay, dialogHaze)
@@ -217,12 +229,20 @@ private fun BottomPanel(
     onOpenPlayer: () -> Unit,
 ) {
     val progress = model.progress.collectAsState()
-    Column(Modifier.frosted(haze).animateContentSize()) {
+    val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    Column(
+        Modifier
+            .softShadow(28.dp, blur = 22.dp, offsetY = (-4).dp, alpha = 0.3f)
+            .clip(shape)
+            .frosted(haze)
+            .border(1.dp, litEdge(0.22f), shape)
+            .animateContentSize(),
+    ) {
         state.current?.let { track ->
             LinearProgressIndicator(
                 // Read inside the lambda: only the line redraws.
                 progress = { progress.value.positionMs.toFloat() / progress.value.durationMs.coerceAtLeast(1) },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 28.dp, end = 28.dp, top = 10.dp),
             )
             Row(
                 Modifier
@@ -234,12 +254,12 @@ private fun BottomPanel(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Artwork(track, Modifier.size(52.dp), 14.dp)
+                Artwork(track, Modifier.size(52.dp), 14.dp, lift = 8.dp)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                     Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                 }
-                FilledIconButton(model::togglePlay, Modifier.size(52.dp)) {
+                FilledIconButton(model::togglePlay, Modifier.size(52.dp).raised(26.dp, MaterialTheme.colorScheme.primary)) {
                     Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Играть или пауза")
                 }
                 FilledTonalIconButton(model::next, Modifier.padding(start = 8.dp)) {

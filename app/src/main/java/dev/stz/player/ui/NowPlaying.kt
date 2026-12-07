@@ -1,5 +1,12 @@
 package dev.stz.player.ui
 
+import androidx.compose.animation.SizeTransform
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
 import androidx.activity.compose.BackHandler
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -102,13 +109,21 @@ import kotlin.math.roundToInt
 private enum class Panel { NONE, QUEUE, LYRICS }
 
 @Composable
-fun NowPlayingScreen(model: PlayerViewModel, state: PlayerUiState, onClose: () -> Unit) {
+fun NowPlayingScreen(
+    model: PlayerViewModel,
+    state: PlayerUiState,
+    /** Tells whether the screen below shows through because the player is pulled down. */
+    onPulled: (Boolean) -> Unit,
+    onClose: () -> Unit,
+) {
     val track = state.current
     val user by model.app.userData.flow.collectAsState()
     val overlay = LocalOverlay.current
     var panel by rememberSaveable { mutableStateOf(Panel.NONE) }
     val pull = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    val pulled by remember { derivedStateOf { pull.value > 0f } }
+    LaunchedEffect(pulled) { onPulled(pulled) }
 
     BackHandler { if (panel != Panel.NONE) panel = Panel.NONE else onClose() }
 
@@ -130,7 +145,7 @@ fun NowPlayingScreen(model: PlayerViewModel, state: PlayerUiState, onClose: () -
         color = MaterialTheme.colorScheme.background,
     ) {
         Box {
-            Backdrop(track, 0.62f)
+            Backdrop(track, player = true)
             Column(
                 Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -156,8 +171,9 @@ fun NowPlayingScreen(model: PlayerViewModel, state: PlayerUiState, onClose: () -
                     AnimatedContent(
                         panel,
                         transitionSpec = {
-                            (fadeIn(tween(300, delayMillis = 60)) + scaleIn(tween(350), initialScale = 0.94f)) togetherWith
-                                fadeOut(tween(150))
+                            // No clipping, or the shadow of the cover gets cut off.
+                            ((fadeIn(tween(300, delayMillis = 60)) + scaleIn(tween(350), initialScale = 0.94f)) togetherWith
+                                fadeOut(tween(150))) using SizeTransform(clip = false)
                         },
                         contentAlignment = Alignment.Center,
                         label = "panel",
@@ -275,9 +291,9 @@ private fun VolumeRow(model: PlayerViewModel) {
     }
 }
 
-/** The cover of the current track, softened and dimmed. */
+/** The cover of the current track, softened, tinted with the accent and dimmed. */
 @Composable
-fun Backdrop(track: Track?, dim: Float) {
+fun Backdrop(track: Track?, player: Boolean) {
     val context = LocalContext.current
     // Blurred once on a tiny copy and stretched: no per-frame blur on the whole screen.
     val soft by produceState<ImageBitmap?>(null, track?.id) {
@@ -295,7 +311,24 @@ fun Backdrop(track: Track?, dim: Float) {
             )
         }
     }
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = dim)))
+    val background = MaterialTheme.colorScheme.background
+    val accent = MaterialTheme.colorScheme.primary
+    val (top, bottom) = backdropDim(background.luminance() < 0.5f, player)
+    Box(
+        Modifier.fillMaxSize().drawWithCache {
+            // The glow lies under the dimming, so it cannot spoil the contrast of text.
+            val glow = Brush.radialGradient(
+                listOf(accent.copy(alpha = 0.6f), ComposeColor.Transparent),
+                center = Offset(size.width * 0.15f, size.height * 0.1f),
+                radius = size.width * 1.1f,
+            )
+            val dim = Brush.verticalGradient(listOf(background.copy(alpha = top), background.copy(alpha = bottom)))
+            onDrawBehind {
+                drawRect(glow)
+                drawRect(dim)
+            }
+        },
+    )
 }
 
 private fun soften(source: Bitmap): Bitmap {
@@ -354,11 +387,12 @@ private fun SwipeableArtwork(model: PlayerViewModel, track: Track?, playing: Boo
         AnimatedContent(
             track,
             transitionSpec = {
-                (fadeIn(tween(350)) + scaleIn(tween(350), initialScale = 0.9f)) togetherWith fadeOut(tween(200))
+                ((fadeIn(tween(350)) + scaleIn(tween(350), initialScale = 0.9f)) togetherWith
+                    fadeOut(tween(200))) using SizeTransform(clip = false)
             },
             label = "track",
         ) {
-            Artwork(it, Modifier.aspectRatio(1f), 48.dp, ART_LARGE)
+            Artwork(it, Modifier.aspectRatio(1f), 48.dp, ART_LARGE, lift = 28.dp)
         }
     }
 }
@@ -367,17 +401,22 @@ private fun SwipeableArtwork(model: PlayerViewModel, track: Track?, playing: Boo
 private fun Controls(model: PlayerViewModel, state: PlayerUiState) {
     val corner by animateDpAsState(if (state.isPlaying) 32.dp else 48.dp, label = "play shape")
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        FilledTonalIconButton(model::previous, Modifier.weight(1f).height(88.dp), shape = RoundedCornerShape(36.dp)) {
+        FilledTonalIconButton(model::previous, Modifier.weight(1f).height(88.dp).raised(36.dp), shape = RoundedCornerShape(36.dp)) {
             Icon(Icons.Rounded.SkipPrevious, "Назад", Modifier.size(36.dp))
         }
-        FilledIconButton(model::togglePlay, Modifier.weight(1.6f).height(96.dp), shape = RoundedCornerShape(corner)) {
+        FilledIconButton(
+            model::togglePlay,
+            // The play button glows with the colour of the cover.
+            Modifier.weight(1.6f).height(96.dp).raised(corner, glow = MaterialTheme.colorScheme.primary),
+            shape = RoundedCornerShape(corner),
+        ) {
             Icon(
                 if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 "Играть или пауза",
                 Modifier.size(48.dp),
             )
         }
-        FilledTonalIconButton(model::next, Modifier.weight(1f).height(88.dp), shape = RoundedCornerShape(36.dp)) {
+        FilledTonalIconButton(model::next, Modifier.weight(1f).height(88.dp).raised(36.dp), shape = RoundedCornerShape(36.dp)) {
             Icon(Icons.Rounded.SkipNext, "Вперёд", Modifier.size(36.dp))
         }
     }
@@ -386,9 +425,11 @@ private fun Controls(model: PlayerViewModel, state: PlayerUiState) {
 @Composable
 private fun Toggle(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
     if (on) {
-        FilledIconButton(onClick, Modifier.size(56.dp)) { Icon(icon, label) }
+        FilledIconButton(onClick, Modifier.size(56.dp).raised(28.dp, MaterialTheme.colorScheme.primary)) {
+            Icon(icon, label)
+        }
     } else {
-        FilledTonalIconButton(onClick, Modifier.size(56.dp)) { Icon(icon, label) }
+        FilledTonalIconButton(onClick, Modifier.size(56.dp).raised(28.dp)) { Icon(icon, label) }
     }
 }
 
@@ -396,7 +437,7 @@ private fun Toggle(icon: ImageVector, label: String, on: Boolean, onClick: () ->
 private fun QueuePanel(model: PlayerViewModel, state: PlayerUiState) {
     val queue by model.queue.collectAsState()
     val list = rememberLazyListState(initialFirstVisibleItemIndex = state.queueIndex.coerceAtLeast(0))
-    LazyColumn(Modifier.fillMaxSize().glassPane(28), state = list) {
+    LazyColumn(Modifier.fillMaxSize().glassPane(28, shadow = false), state = list) {
         items(queue.size) { index ->
             val track = queue[index]
             ListItem(
@@ -440,7 +481,7 @@ private fun LyricsPanel(model: PlayerViewModel, track: Track?) {
     }
     Text(
         lyrics ?: "Загрузка…",
-        Modifier.fillMaxSize().glassPane(28).verticalScroll(rememberScrollState()).padding(20.dp),
+        Modifier.fillMaxSize().glassPane(28, shadow = false).verticalScroll(rememberScrollState()).padding(20.dp),
         style = MaterialTheme.typography.titleMedium,
         textAlign = TextAlign.Center,
     )
