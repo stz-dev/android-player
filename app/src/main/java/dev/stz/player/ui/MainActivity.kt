@@ -1,7 +1,10 @@
 package dev.stz.player.ui
 
+import android.app.Activity
+import android.provider.MediaStore
+import androidx.activity.result.IntentSenderRequest
+import dev.stz.player.library.Track
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -148,6 +151,22 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
     // What lies under a fully open player is not drawn at all: no blur, no overdraw.
     val covered = player.currentState && player.targetState && player.isIdle && !pulled
 
+    // Deleting a file goes through a system dialog that must be started from the activity.
+    var deleting by rememberSaveable { mutableStateOf<Long?>(null) }
+    val confirmDelete = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        val id = deleting
+        if (it.resultCode == Activity.RESULT_OK && id != null) model.forget(id)
+        deleting = null
+    }
+    val delete: (Track) -> Unit = remember(context, confirmDelete) {
+        { track ->
+            deleting = track.id
+            val request = MediaStore.createDeleteRequest(context.contentResolver, listOf(track.uri))
+            confirmDelete.launch(IntentSenderRequest.Builder(request.intentSender).build())
+        }
+    }
+
+    CompositionLocalProvider(LocalDelete provides delete) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box {
             // Everything a dialog may blur.
@@ -217,6 +236,7 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
             OverlayHost(overlay, dialogHaze)
         }
     }
+    }
 }
 
 @Composable
@@ -235,7 +255,6 @@ private fun BottomPanel(
             .softShadow(28.dp, blur = 22.dp, offsetY = (-4).dp, alpha = 0.3f)
             .clip(shape)
             .frosted(haze)
-            .border(1.dp, litEdge(0.22f), shape)
             .animateContentSize(),
     ) {
         state.current?.let { track ->
@@ -259,7 +278,7 @@ private fun BottomPanel(
                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                     Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                 }
-                FilledIconButton(model::togglePlay, Modifier.size(52.dp).raised(26.dp, MaterialTheme.colorScheme.primary)) {
+                FilledIconButton(model::togglePlay, Modifier.size(52.dp).lifted(26.dp)) {
                     Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Играть или пауза")
                 }
                 FilledTonalIconButton(model::next, Modifier.padding(start = 8.dp)) {

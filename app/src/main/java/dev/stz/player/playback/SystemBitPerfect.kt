@@ -15,6 +15,8 @@ data class OutputStatus(
     val sampleRateHz: Int? = null,
     val systemMessage: String = "",
     val systemBitPerfect: Boolean = false,
+    /** Whether the decoder hands over more than 16 bits. */
+    val decodedHighRes: Boolean = false,
 ) {
     companion object {
         val flow = MutableStateFlow(OutputStatus())

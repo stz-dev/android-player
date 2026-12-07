@@ -79,7 +79,7 @@ fun HomeScreen(
                     }
                     FilledIconButton(
                         onClick = model::togglePlay,
-                        Modifier.size(60.dp).raised(30.dp, MaterialTheme.colorScheme.primary),
+                        Modifier.size(60.dp).lifted(30.dp),
                     ) {
                         Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Играть или пауза")
                     }

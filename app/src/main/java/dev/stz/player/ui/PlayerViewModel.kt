@@ -112,6 +112,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Called after a file was deleted from the phone. */
+    fun forget(id: Long) {
+        controller?.let { player ->
+            for (index in player.mediaItemCount - 1 downTo 0) {
+                if (player.getMediaItemAt(index).mediaId == id.toString()) player.removeMediaItem(index)
+            }
+        }
+        scan()
+    }
+
     suspend fun tags(track: Track): TagInfo = tagCache[track.id] ?: withContext(Dispatchers.IO) {
         val info = try {
             app.contentResolver.openInputStream(track.uri)?.use(TagReader::read) ?: TagInfo()

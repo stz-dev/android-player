@@ -3,8 +3,6 @@ package dev.stz.player.ui
 import androidx.compose.animation.SizeTransform
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.luminance
 import androidx.activity.compose.BackHandler
@@ -291,7 +289,7 @@ private fun VolumeRow(model: PlayerViewModel) {
     }
 }
 
-/** The cover of the current track, softened, tinted with the accent and dimmed. */
+/** The cover of the current track, softened and dimmed. */
 @Composable
 fun Backdrop(track: Track?, player: Boolean) {
     val context = LocalContext.current
@@ -312,22 +310,11 @@ fun Backdrop(track: Track?, player: Boolean) {
         }
     }
     val background = MaterialTheme.colorScheme.background
-    val accent = MaterialTheme.colorScheme.primary
     val (top, bottom) = backdropDim(background.luminance() < 0.5f, player)
     Box(
-        Modifier.fillMaxSize().drawWithCache {
-            // The glow lies under the dimming, so it cannot spoil the contrast of text.
-            val glow = Brush.radialGradient(
-                listOf(accent.copy(alpha = 0.6f), ComposeColor.Transparent),
-                center = Offset(size.width * 0.15f, size.height * 0.1f),
-                radius = size.width * 1.1f,
-            )
-            val dim = Brush.verticalGradient(listOf(background.copy(alpha = top), background.copy(alpha = bottom)))
-            onDrawBehind {
-                drawRect(glow)
-                drawRect(dim)
-            }
-        },
+        Modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(background.copy(alpha = top), background.copy(alpha = bottom)))
+        ),
     )
 }
 
@@ -401,13 +388,12 @@ private fun SwipeableArtwork(model: PlayerViewModel, track: Track?, playing: Boo
 private fun Controls(model: PlayerViewModel, state: PlayerUiState) {
     val corner by animateDpAsState(if (state.isPlaying) 32.dp else 48.dp, label = "play shape")
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        FilledTonalIconButton(model::previous, Modifier.weight(1f).height(88.dp).raised(36.dp), shape = RoundedCornerShape(36.dp)) {
+        FilledTonalIconButton(model::previous, Modifier.weight(1f).height(88.dp).lifted(36.dp), shape = RoundedCornerShape(36.dp)) {
             Icon(Icons.Rounded.SkipPrevious, "Назад", Modifier.size(36.dp))
         }
         FilledIconButton(
             model::togglePlay,
-            // The play button glows with the colour of the cover.
-            Modifier.weight(1.6f).height(96.dp).raised(corner, glow = MaterialTheme.colorScheme.primary),
+            Modifier.weight(1.6f).height(96.dp).lifted(corner),
             shape = RoundedCornerShape(corner),
         ) {
             Icon(
@@ -416,7 +402,7 @@ private fun Controls(model: PlayerViewModel, state: PlayerUiState) {
                 Modifier.size(48.dp),
             )
         }
-        FilledTonalIconButton(model::next, Modifier.weight(1f).height(88.dp).raised(36.dp), shape = RoundedCornerShape(36.dp)) {
+        FilledTonalIconButton(model::next, Modifier.weight(1f).height(88.dp).lifted(36.dp), shape = RoundedCornerShape(36.dp)) {
             Icon(Icons.Rounded.SkipNext, "Вперёд", Modifier.size(36.dp))
         }
     }
@@ -425,11 +411,9 @@ private fun Controls(model: PlayerViewModel, state: PlayerUiState) {
 @Composable
 private fun Toggle(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
     if (on) {
-        FilledIconButton(onClick, Modifier.size(56.dp).raised(28.dp, MaterialTheme.colorScheme.primary)) {
-            Icon(icon, label)
-        }
+        FilledIconButton(onClick, Modifier.size(56.dp).lifted(28.dp)) { Icon(icon, label) }
     } else {
-        FilledTonalIconButton(onClick, Modifier.size(56.dp).raised(28.dp)) { Icon(icon, label) }
+        FilledTonalIconButton(onClick, Modifier.size(56.dp).lifted(28.dp)) { Icon(icon, label) }
     }
 }
 

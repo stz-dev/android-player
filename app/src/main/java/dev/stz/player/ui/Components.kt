@@ -1,9 +1,10 @@
 package dev.stz.player.ui
 
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.foundation.border
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.drawscope.translate
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.LruCache
@@ -96,8 +97,6 @@ private val artCache = object : LruCache<ArtKey, Bitmap>(48 * 1024 * 1024) {
     override fun sizeOf(key: ArtKey, value: Bitmap) = value.byteCount
 }
 
-private val coverEdge = litEdge(0.26f)
-
 // Albums known to have no cover, so that scrolling does not retry them.
 private val withoutArt: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
@@ -130,8 +129,10 @@ fun Artwork(
         value = track?.let { loadArtwork(context, it, pixels) }
     }
     val shape = RoundedCornerShape(corner)
+    // A faint outline keeps a dark cover from melting into a dark screen.
+    val outline = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color.White else Color.Black
     val shadow = if (lift > 0.dp) {
-        Modifier.softShadow(corner, blur = lift, offsetY = lift / 2, alpha = 0.5f)
+        Modifier.softShadow(corner, blur = lift, offsetY = lift / 3, alpha = 0.34f)
     } else {
         Modifier
     }
@@ -140,7 +141,7 @@ fun Artwork(
             .then(shadow)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-            .border(1.dp, coverEdge, shape),
+            .border(1.dp, outline.copy(alpha = 0.1f), shape),
         contentAlignment = Alignment.Center,
     ) {
         val image = bitmap
@@ -220,7 +221,6 @@ fun TrackCard(model: PlayerViewModel, track: Track, active: Boolean, playlistId:
                         .padding(8.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color.Black.copy(alpha = 0.62f))
-                        .border(1.dp, coverEdge, RoundedCornerShape(10.dp))
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White,
@@ -262,6 +262,8 @@ fun TrackMenu(model: PlayerViewModel, track: Track, playlistId: Long? = null) {
     val overlay = LocalOverlay.current
     val user by model.app.userData.flow.collectAsState()
     val favorite = track.id in user.favorites
+    val context = LocalContext.current
+    val delete = LocalDelete.current
     SectionTitle(track.title)
     MenuRow(Icons.Rounded.SkipNext, "Играть следующим") {
         model.playNext(track)
@@ -280,6 +282,17 @@ fun TrackMenu(model: PlayerViewModel, track: Track, playlistId: Long? = null) {
     }
     MenuRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Добавить в плейлист") {
         overlay.show { PlaylistPicker(model, track) }
+    }
+    MenuRow(Icons.Rounded.Info, "О файле") {
+        overlay.show { FileInfo(model, track) }
+    }
+    MenuRow(Icons.Rounded.Share, "Поделиться") {
+        overlay.close()
+        shareTrack(context, track)
+    }
+    MenuRow(Icons.Rounded.Delete, "Удалить с телефона") {
+        overlay.close()
+        delete(track)
     }
     if (playlistId != null) {
         MenuRow(null, "Убрать из этого плейлиста") {
@@ -392,19 +405,12 @@ fun WavySeekBar(value: Float, playing: Boolean, onChange: (Float) -> Unit, onDon
                 path.lineTo(at, waveY(at))
             }
             val line = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            translate(top = 3.dp.toPx()) { drawPath(path, Color.Black.copy(alpha = 0.22f), style = line) }
             drawPath(path, active, style = line)
         }
         if (x + gap < size.width - edge) {
             drawLine(rest, Offset(x + gap, y), Offset(size.width - edge, y), stroke, StrokeCap.Round)
         }
         val thumb = androidx.compose.ui.geometry.Size(6.dp.toPx(), 32.dp.toPx())
-        drawRoundRect(
-            Color.Black.copy(alpha = 0.25f),
-            topLeft = Offset(x - thumb.width / 2, y - thumb.height / 2 + 3.dp.toPx()),
-            size = thumb,
-            cornerRadius = CornerRadius(thumb.width / 2),
-        )
         drawRoundRect(
             active,
             topLeft = Offset(x - thumb.width / 2, y - thumb.height / 2),
@@ -445,13 +451,11 @@ fun BigSlider(
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)),
         ) {
-            val fill = MaterialTheme.colorScheme.primary
             Box(
                 Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(shown)
-                    .clip(CircleShape)
-                    .background(Brush.verticalGradient(listOf(lerp(fill, Color.White, 0.3f), fill))),
+                    .background(MaterialTheme.colorScheme.primary, CircleShape),
             )
         }
     }

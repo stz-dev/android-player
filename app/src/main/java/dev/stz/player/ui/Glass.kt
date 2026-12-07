@@ -1,6 +1,5 @@
 package dev.stz.player.ui
 
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.luminance
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -11,7 +10,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -75,25 +73,17 @@ fun Modifier.frosted(state: HazeState, density: Float = 0.55f): Modifier = compo
     }
 }
 
-/** Translucent pane with volume: lighter towards the top, a lit rim and a shadow below. */
+/** Flat translucent pane that casts a shadow; used for cards on the blurred backdrop. */
 fun Modifier.glassPane(radius: Int = 28, shadow: Boolean = true): Modifier = composed {
-    val shape = RoundedCornerShape(radius.dp)
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
-    val top = if (dark) colors.surfaceContainerHighest else colors.surfaceContainerLowest
-    val base = if (shadow) {
-        softShadow(radius.dp, blur = 14.dp, offsetY = 6.dp, alpha = if (dark) 0.4f else 0.16f)
+    val base = if (shadow) softShadow(radius.dp, alpha = if (dark) 0.36f else 0.14f) else this
+    val fill = if (dark) {
+        colors.surfaceContainerHigh.copy(alpha = 0.64f)
     } else {
-        this
+        colors.surfaceContainerLowest.copy(alpha = 0.74f)
     }
-    base
-        .clip(shape)
-        .background(
-            Brush.verticalGradient(
-                listOf(top.copy(alpha = 0.66f), colors.surfaceContainerHigh.copy(alpha = 0.55f))
-            )
-        )
-        .border(1.dp, litEdge(if (dark) 0.2f else 0.9f), shape)
+    base.clip(RoundedCornerShape(radius.dp)).background(fill)
 }
 
 /** One dialog at a time, drawn inside the window so that it can blur what is behind it. */
@@ -142,10 +132,9 @@ fun OverlayHost(overlay: Overlay, haze: HazeState) {
                         )
                         .fillMaxWidth()
                         .heightIn(max = 560.dp)
-                        .softShadow(32.dp, blur = 28.dp, offsetY = 10.dp, alpha = 0.45f)
+                        .softShadow(32.dp, blur = 28.dp, offsetY = 10.dp, alpha = 0.4f)
                         .clip(RoundedCornerShape(32.dp))
                         .frosted(haze, density = 0.74f)
-                        .border(1.dp, litEdge(0.25f), RoundedCornerShape(32.dp))
                         // Swallows taps so that they do not reach the scrim.
                         .clickable(remember { MutableInteractionSource() }, null) {}
                         .verticalScroll(rememberScrollState())

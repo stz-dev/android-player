@@ -1,5 +1,9 @@
 package dev.stz.player.ui
 
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -289,10 +293,53 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
                 }
             }
         }
+        // Title, search, tabs, filters, counter, and the buttons of an opened playlist.
+        val header = if (playlist != null) 6 else 5
+        val listed = when {
+            showTracks -> shown.size
+            tab == LibraryTab.PLAYLISTS -> 0
+            else -> groups.size
+        }
+        if (listed > 30) {
+            FastScroller(
+                gridState,
+                header,
+                listed,
+                label = { index ->
+                    if (showTracks) scrollLabel(shown[index], prefs.sort) else firstLetter(groups[index].key)
+                },
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(top = 64.dp, bottom = padding.calculateBottomPadding() + 72.dp),
+            )
+        }
+        if (showTracks) {
+            val current = state.current?.id
+            val index = remember(shown, current) { shown.indexOfFirst { it.id == current } }
+            JumpToCurrent(
+                gridState,
+                header,
+                index,
+                current,
+                Modifier.padding(end = 28.dp, bottom = padding.calculateBottomPadding() + 12.dp),
+            )
+        }
         AnimatedVisibility(collapsed, enter = fadeIn(), exit = fadeOut()) {
             Row(Modifier.fillMaxWidth().frosted(haze).statusBarsPadding().padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Text("Библиотека", style = MaterialTheme.typography.titleLarge)
             }
         }
     }
+}
+
+private fun firstLetter(text: String) = text.trim().take(1).uppercase().ifEmpty { "#" }
+
+private val month = DateTimeFormatter.ofPattern("LLL yyyy", Locale.forLanguageTag("ru"))
+
+/** What the scroll bubble says about this place in the list. */
+private fun scrollLabel(track: Track, sort: SortOrder): String = when (sort) {
+    SortOrder.TITLE -> firstLetter(track.title)
+    SortOrder.ARTIST -> firstLetter(track.artist)
+    SortOrder.DURATION -> formatTime(track.durationMs)
+    SortOrder.LATEST -> month.format(Instant.ofEpochSecond(track.addedAt).atZone(ZoneId.systemDefault()))
 }

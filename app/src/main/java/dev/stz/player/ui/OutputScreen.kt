@@ -49,7 +49,11 @@ fun outputLabel(model: PlayerViewModel): String {
         }
         OutputMode.USB_DRIVER -> when (val r = route) {
             is UsbAudioManager.PlaybackRoute.Direct ->
-                "USB-драйвер: напрямую, ${r.sampleRateHz / 1000.0} кГц, ${r.bitDepth ?: "?"} бит"
+                if (bits != null && bits > 16 && !status.decodedHighRes) {
+                    "USB-драйвер: файл $bits бит декодирован в 16"
+                } else {
+                    "USB-драйвер: напрямую, ${r.sampleRateHz / 1000.0} кГц, ЦАП ${r.bitDepth ?: "?"} бит"
+                }
             is UsbAudioManager.PlaybackRoute.Fallback -> "USB-драйвер не активен: обычный вывод"
             UsbAudioManager.PlaybackRoute.Switching -> "USB-драйвер: переключение"
         }
