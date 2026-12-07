@@ -1,10 +1,7 @@
 package dev.stz.player.playback
 
-import androidx.media3.common.util.Util
 import androidx.media3.session.DefaultMediaNotificationProvider
 import dev.stz.player.R
-import kotlinx.coroutines.flow.combine
-import org.ostrichbat2k.usbdac.UsbAudioManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -106,10 +103,8 @@ class PlaybackService : MediaSessionService() {
                 enableFloatOutput: Boolean,
                 enableAudioOutputPlaybackParameters: Boolean,
             ): AudioSink {
-                // Float output carries 24-bit files into Android's mixer instead of cutting
-                // them to 16. DecoderChoice keeps it away from system bit-perfect.
-                val android = DefaultAudioSink.Builder(context).setEnableFloatOutput(true).build()
-                val standard = object : ForwardingAudioSink(android) {
+                // Float output stays off here: system bit-perfect needs integer PCM.
+                val standard = object : ForwardingAudioSink(DefaultAudioSink.Builder(context).build()) {
                     override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
                         prepareSystemOutput(audioSinkConfig.format)
                         super.configure(audioSinkConfig)
@@ -202,28 +197,21 @@ class PlaybackService : MediaSessionService() {
             }
         }
         scope.launch { SleepTimer.flow.collect { ensureTicking() } }
-        scope.launch {
-            combine(app.usb.playbackRoute, OutputStatus.flow) { route, status -> route to status }
-                .collect { (route, status) -> retryDirect(route, status) }
-        }
     }
 
     /**
-     * What the decoder is asked to produce is decided here, once per track and before the
-     * output exists: more than 16 bits wherever the way out can carry it.
+     * Never lets the decoder be asked for float samples, in any mode. Build 6 asked, and the
+     * sound on the user's phone came out sped up and very loud. The likely cause (not confirmed
+     * on the device) is a decoder that returns 16-bit data labelled as float.
+     * Loud noise in earphones is worse than losing bits 17..24.
      */
     private inner class DecoderChoice(sink: AudioSink) : ForwardingAudioSink(sink) {
-        override fun getFormatSupport(format: Format): Int {
-            if (format.pcmEncoding != C.ENCODING_PCM_FLOAT) return super.getFormatSupport(format)
-            return when (app.settings.prefs.outputMode) {
-                // The system bit-perfect mixer is matched against 16-bit.
-                OutputMode.SYSTEM_BIT_PERFECT -> AudioSink.SINK_FORMAT_SUPPORTED_WITH_TRANSCODING
-                // A running DAC answers for itself: one without 24-bit must get 16.
-                OutputMode.USB_DRIVER -> app.usb.resolveActiveSink(trigger = false)?.getFormatSupport(format)
-                    ?: super.getFormatSupport(format)
-                OutputMode.STANDARD -> super.getFormatSupport(format)
+        override fun getFormatSupport(format: Format): Int =
+            if (format.pcmEncoding == C.ENCODING_PCM_FLOAT) {
+                AudioSink.SINK_FORMAT_SUPPORTED_WITH_TRANSCODING
+            } else {
+                super.getFormatSupport(format)
             }
-        }
 
         override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
             val encoding = audioSinkConfig.format.pcmEncoding
@@ -231,25 +219,6 @@ class PlaybackService : MediaSessionService() {
                 it.copy(decodedHighRes = encoding != C.ENCODING_PCM_16BIT && encoding != Format.NO_VALUE)
             }
             super.configure(audioSinkConfig)
-        }
-    }
-
-    private var retriedItem: String? = null
-
-    /**
-     * The DAC may come up after the decoder has already chosen its format. If the DAC then
-     * cannot take that format, the track would stay on the ordinary output: start it again.
-     */
-    private fun retryDirect(route: UsbAudioManager.PlaybackRoute, status: OutputStatus) {
-        if (app.settings.prefs.outputMode != OutputMode.USB_DRIVER) return
-        val item = player.currentMediaItem?.mediaId ?: return
-        if (item == retriedItem || route !is UsbAudioManager.PlaybackRoute.Fallback) return
-        val usb = app.usb.resolveActiveSink(trigger = false) ?: return
-        val format = player.audioFormat ?: return
-        val asFloat = Util.getPcmFormat(C.ENCODING_PCM_FLOAT, format.channelCount, format.sampleRate)
-        if (status.decodedHighRes && usb.getFormatSupport(asFloat) == AudioSink.SINK_FORMAT_UNSUPPORTED) {
-            retriedItem = item
-            restartOutput()
         }
     }
 

@@ -46,6 +46,15 @@ class Settings(context: Context) : UsbDacPreferences {
     private val store = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val listeners = CopyOnWriteArraySet<UsbDacPreferences.Listener>()
 
+    init {
+        if (!store.getBoolean("outputResetAfterBuild6", false)) {
+            store.edit()
+                .putInt("outputMode", OutputMode.STANDARD.ordinal)
+                .putBoolean("outputResetAfterBuild6", true)
+                .apply()
+        }
+    }
+
     private val _flow = MutableStateFlow(load())
     val flow: StateFlow<Prefs> = _flow.asStateFlow()
     val prefs: Prefs get() = _flow.value

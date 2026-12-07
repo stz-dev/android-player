@@ -69,7 +69,7 @@ fun title(mode: OutputMode) = when (mode) {
 private fun description(mode: OutputMode) = when (mode) {
     OutputMode.STANDARD -> "Звук идёт через микшер Android"
     OutputMode.SYSTEM_BIT_PERFECT -> "Android 14+, только 16 бит. Зависит от прошивки телефона"
-    OutputMode.USB_DRIVER -> "Напрямую на ЦАП в обход Android, до 24/32 бит"
+    OutputMode.USB_DRIVER -> "Напрямую на ЦАП в обход Android, сейчас 16 бит"
 }
 
 @Composable
