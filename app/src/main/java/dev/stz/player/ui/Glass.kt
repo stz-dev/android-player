@@ -77,13 +77,14 @@ fun Modifier.frosted(state: HazeState, density: Float = 0.55f): Modifier = compo
 fun Modifier.glassPane(radius: Int = 28, shadow: Boolean = true): Modifier = composed {
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
-    val base = if (shadow) softShadow(radius.dp, alpha = if (dark) 0.36f else 0.14f) else this
+    val corner = (radius * LocalPrefs.current.corners / 100f).dp
+    val base = if (shadow) softShadow(corner, alpha = if (dark) 0.36f else 0.14f) else this
     val fill = if (dark) {
         colors.surfaceContainerHigh.copy(alpha = 0.64f)
     } else {
         colors.surfaceContainerLowest.copy(alpha = 0.74f)
     }
-    base.clip(RoundedCornerShape(radius.dp)).background(fill)
+    base.clip(RoundedCornerShape(corner)).background(fill)
 }
 
 /** One dialog at a time, drawn inside the window so that it can blur what is behind it. */

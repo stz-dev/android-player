@@ -6,5 +6,6 @@ local.properties
 *.keystore
 keystore/
 dist/
+app/libs/
 graphify-out/
 .claude/

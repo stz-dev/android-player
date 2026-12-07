@@ -1,5 +1,11 @@
 package dev.stz.player.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import dev.stz.player.Prefs
+import dev.stz.player.Size
 import android.graphics.Bitmap
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -123,8 +129,23 @@ fun isDark(mode: ThemeMode): Boolean = when (mode) {
     ThemeMode.LIGHT -> false
 }
 
+/** Look settings for whoever draws with them. */
+val LocalPrefs = compositionLocalOf { Prefs() }
+
+/** Pure black screen with barely lifted panels, so an AMOLED display stays dark. */
+private fun black(scheme: ColorScheme) = scheme.copy(
+    background = Color.Black,
+    surface = Color.Black,
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF080808),
+    surfaceContainer = Color(0xFF0D0D0D),
+    surfaceContainerHigh = Color(0xFF161616),
+    surfaceContainerHighest = Color(0xFF202020),
+)
+
 @Composable
-fun AppTheme(accent: Accent, dark: Boolean, track: Track?, content: @Composable () -> Unit) {
+fun AppTheme(prefs: Prefs, dark: Boolean, track: Track?, content: @Composable () -> Unit) {
+    val accent = prefs.accent
     val context = LocalContext.current
     val artworkSeed by produceState<Seed?>(null, track?.id, accent) {
         value = if (accent != Accent.ARTWORK) {
@@ -133,13 +154,26 @@ fun AppTheme(accent: Accent, dark: Boolean, track: Track?, content: @Composable 
             track?.let { loadArtwork(context, it) }?.let { withContext(Dispatchers.Default) { seedOf(it) } }
         }
     }
-    val seed = accent.hue?.let { Seed(it, 0.6f) } ?: artworkSeed
-    val target = remember(seed, dark, context) {
-        when {
+    val hue = if (accent == Accent.CUSTOM) prefs.customHue.toFloat() else accent.hue
+    val seed = hue?.let { Seed(it, 0.6f) } ?: artworkSeed
+    val target = remember(seed, dark, prefs.amoled, context) {
+        val colors = when {
             seed != null -> scheme(seed, dark)
             dark -> dynamicDarkColorScheme(context)
             else -> dynamicLightColorScheme(context)
         }
+        if (dark && prefs.amoled) black(colors) else colors
     }
-    MaterialTheme(colorScheme = glide(target), content = content)
+    val density = LocalDensity.current
+    val text = when (prefs.textSize) {
+        Size.SMALL -> 0.9f
+        Size.NORMAL -> 1f
+        Size.LARGE -> 1.15f
+    }
+    CompositionLocalProvider(
+        LocalPrefs provides prefs,
+        LocalDensity provides Density(density.density, density.fontScale * text),
+    ) {
+        MaterialTheme(colorScheme = glide(target), content = content)
+    }
 }

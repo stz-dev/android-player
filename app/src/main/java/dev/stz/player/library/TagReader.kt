@@ -10,8 +10,6 @@ data class TagInfo(val bitsPerSample: Int? = null, val sampleRateHz: Int? = null
 /** Reads the little the system media index does not give: FLAC bit depth and embedded lyrics. */
 object TagReader {
     private const val MAX_BLOCK = 4 * 1024 * 1024
-    private val timestamp = Regex("""\[\d{1,3}:\d{2}([.:]\d{1,3})?]""")
-    private val lrcHeader = Regex("""^\[(ar|ti|al|au|by|offset|length|re|ve):.*]$""", RegexOption.IGNORE_CASE)
 
     fun read(input: InputStream): TagInfo = try {
         parse(DataInputStream(input.buffered()))
@@ -125,9 +123,6 @@ object TagReader {
         .replace("\u0000", "")
         .replace("\r\n", "\n")
         .replace('\r', '\n')
-        .lines()
-        .filterNot { lrcHeader.matches(it.trim()) }
-        .joinToString("\n") { it.replace(timestamp, "").trim() }
         .trim()
         .ifEmpty { null }
 

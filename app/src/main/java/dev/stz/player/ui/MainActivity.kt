@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity() {
                 val bars = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
-            AppTheme(prefs.accent, dark, state.current) {
+            AppTheme(prefs, dark, state.current) {
                 val overlay = remember { Overlay() }
                 CompositionLocalProvider(LocalBlur provides prefs.blur, LocalOverlay provides overlay) {
                     Root(model, state, overlay)

@@ -28,6 +28,12 @@ import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.stz.player.OutputMode
+import android.os.Handler
+import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
+import androidx.media3.decoder.ffmpeg.FfmpegLibrary
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import dev.stz.player.PlayerApp
 import dev.stz.player.Transition
 import dev.stz.player.ui.MainActivity
@@ -98,20 +104,35 @@ class PlaybackService : MediaSessionService() {
         )
 
         val renderers = object : DefaultRenderersFactory(this) {
+            // The phone's own decoders: never asked for float.
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioOutputPlaybackParameters: Boolean,
-            ): AudioSink {
-                // Float output stays off here: system bit-perfect needs integer PCM.
-                val standard = object : ForwardingAudioSink(DefaultAudioSink.Builder(context).build()) {
-                    override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
-                        prepareSystemOutput(audioSinkConfig.format)
-                        super.configure(audioSinkConfig)
+            ): AudioSink = DecoderChoice(outputChain(context, float = false)) { false }
+
+            override fun buildAudioRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                audioSink: AudioSink,
+                eventHandler: Handler,
+                eventListener: AudioRendererEventListener,
+                out: ArrayList<Renderer>,
+            ) {
+                // First in the list, so FLAC goes to FFmpeg; it takes no other format.
+                if (FfmpegLibrary.isAvailable()) {
+                    val sink = DecoderChoice(outputChain(context, float = true)) {
+                        val prefs = app.settings.prefs
+                        prefs.hiRes && prefs.outputMode != OutputMode.SYSTEM_BIT_PERFECT
                     }
+                    out.add(FfmpegAudioRenderer(eventHandler, eventListener, sink))
                 }
-                // Uses the USB driver when it is switched on and able, otherwise the sink above.
-                return DecoderChoice(RoutingAudioSink(app.usb, standard))
+                super.buildAudioRenderers(
+                    context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
+                    audioSink, eventHandler, eventListener, out,
+                )
             }
         }
 
@@ -128,6 +149,15 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
+                OutputStatus.flow.update { it.copy(decoder = decoderName) }
+            }
+
             override fun onAudioInputFormatChanged(
                 eventTime: AnalyticsListener.EventTime,
                 format: Format,
@@ -183,7 +213,8 @@ class PlaybackService : MediaSessionService() {
         getSystemService(AudioManager::class.java).registerAudioDeviceCallback(deviceCallback, null)
 
         scope.launch {
-            app.settings.flow.map { it.outputMode }.distinctUntilChanged().drop(1).collect { mode ->
+            // The decoder chooses its sample format when it starts, so restart it on either change.
+            app.settings.flow.map { it.outputMode to it.hiRes }.distinctUntilChanged().drop(1).collect { (mode, _) ->
                 if (mode != OutputMode.SYSTEM_BIT_PERFECT) {
                     systemBitPerfect.clear()
                     OutputStatus.flow.update { it.copy(systemMessage = "", systemBitPerfect = false) }
@@ -199,19 +230,37 @@ class PlaybackService : MediaSessionService() {
         scope.launch { SleepTimer.flow.collect { ensureTicking() } }
     }
 
-    /**
-     * Never lets the decoder be asked for float samples, in any mode. Build 6 asked, and the
-     * sound on the user's phone came out sped up and very loud. The likely cause (not confirmed
-     * on the device) is a decoder that returns 16-bit data labelled as float.
-     * Loud noise in earphones is worse than losing bits 17..24.
-     */
-    private inner class DecoderChoice(sink: AudioSink) : ForwardingAudioSink(sink) {
-        override fun getFormatSupport(format: Format): Int =
-            if (format.pcmEncoding == C.ENCODING_PCM_FLOAT) {
-                AudioSink.SINK_FORMAT_SUPPORTED_WITH_TRANSCODING
-            } else {
-                super.getFormatSupport(format)
+    /** The USB driver when it is switched on and able, otherwise Android's own output. */
+    private fun outputChain(context: Context, float: Boolean): AudioSink {
+        val android = DefaultAudioSink.Builder(context).setEnableFloatOutput(float).build()
+        val standard = object : ForwardingAudioSink(android) {
+            override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
+                prepareSystemOutput(audioSinkConfig.format)
+                super.configure(audioSinkConfig)
             }
+        }
+        return RoutingAudioSink(app.usb, standard)
+    }
+
+    /**
+     * Decides whether a decoder is asked for float samples (needed for 24-bit).
+     * The phone's decoders never are: build 6 asked, and the sound came out sped up and very
+     * loud, most likely 16-bit data labelled as float (not confirmed on the device). FFmpeg
+     * writes the samples itself, so it may be asked, but only when the user switches it on.
+     */
+    private inner class DecoderChoice(
+        sink: AudioSink,
+        private val allowFloat: () -> Boolean,
+    ) : ForwardingAudioSink(sink) {
+        override fun getFormatSupport(format: Format): Int {
+            if (format.pcmEncoding != C.ENCODING_PCM_FLOAT) return super.getFormatSupport(format)
+            if (!allowFloat()) return AudioSink.SINK_FORMAT_SUPPORTED_WITH_TRANSCODING
+            // A running DAC answers for itself: one that cannot take float gets 16-bit.
+            if (app.settings.prefs.outputMode == OutputMode.USB_DRIVER) {
+                app.usb.resolveActiveSink(trigger = false)?.let { return it.getFormatSupport(format) }
+            }
+            return super.getFormatSupport(format)
+        }
 
         override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
             val encoding = audioSinkConfig.format.pcmEncoding

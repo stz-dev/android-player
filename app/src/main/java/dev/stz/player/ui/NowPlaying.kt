@@ -1,5 +1,12 @@
 package dev.stz.player.ui
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import dev.stz.player.ArtShape
+import dev.stz.player.Size as Step
 import androidx.compose.animation.SizeTransform
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
@@ -47,9 +54,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
@@ -117,6 +122,7 @@ fun NowPlayingScreen(
     val track = state.current
     val user by model.app.userData.flow.collectAsState()
     val overlay = LocalOverlay.current
+    val prefs = LocalPrefs.current
     var panel by rememberSaveable { mutableStateOf(Panel.NONE) }
     val pull = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -210,7 +216,7 @@ fun NowPlayingScreen(
                 SongLine(model, state.isPlaying)
 
                 // The queue and the lyrics need the room that these take.
-                AnimatedVisibility(panel == Panel.NONE) {
+                AnimatedVisibility(panel == Panel.NONE && prefs.showFormat) {
                     Column(
                         Modifier.padding(top = 6.dp).glassPane(22).padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -223,7 +229,7 @@ fun NowPlayingScreen(
                 Spacer(Modifier.height(14.dp))
                 Controls(model, state)
 
-                AnimatedVisibility(panel == Panel.NONE) { VolumeRow(model) }
+                AnimatedVisibility(panel == Panel.NONE && prefs.showVolume) { VolumeRow(model) }
 
                 val sleep by SleepTimer.flow.collectAsState()
                 Row(
@@ -310,12 +316,60 @@ fun Backdrop(track: Track?, player: Boolean) {
         }
     }
     val background = MaterialTheme.colorScheme.background
-    val (top, bottom) = backdropDim(background.luminance() < 0.5f, player)
+    val strength = LocalPrefs.current.backdrop
+    val (baseTop, baseBottom) = backdropDim(background.luminance() < 0.5f, player)
+    val top = adjustDim(baseTop, strength)
+    val bottom = adjustDim(baseBottom, strength)
     Box(
         Modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(background.copy(alpha = top), background.copy(alpha = bottom)))
         ),
     )
+}
+
+/**
+ * 50 is the designed look. Below it the cover fades away completely; above it the dimming
+ * eases only a little, so that text stays readable.
+ */
+private fun adjustDim(dim: Float, strength: Int): Float =
+    if (strength <= 50) dim + (1 - dim) * (50 - strength) / 50f
+    else dim * (1 - 0.3f * (strength - 50) / 50f)
+
+/** A black record with the cover as its label; it turns while the music plays. */
+@Composable
+private fun Record(track: Track?, playing: Boolean) {
+    var angle by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(playing) {
+        if (!playing) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                angle = (angle + (now - last) / 1e9f * 40f) % 360f
+                last = now
+            }
+        }
+    }
+    Box(
+        Modifier
+            .aspectRatio(1f)
+            .softShadow(1000.dp, blur = 28.dp, offsetY = 9.dp, alpha = 0.34f)
+            // The angle is read only by the layer, so turning never recomposes anything.
+            .graphicsLayer { rotationZ = angle },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawCircle(ComposeColor(0xFF111111))
+            for (ring in 0..5) {
+                drawCircle(
+                    ComposeColor.White.copy(alpha = 0.07f),
+                    radius = size.minDimension / 2 * (0.68f + ring * 0.055f),
+                    style = Stroke(1.dp.toPx()),
+                )
+            }
+        }
+        Artwork(track, Modifier.fillMaxSize(0.62f), 1000.dp, ART_LARGE)
+        Canvas(Modifier.size(14.dp)) { drawCircle(ComposeColor(0xFF111111)) }
+    }
 }
 
 private fun soften(source: Bitmap): Bitmap {
@@ -379,7 +433,17 @@ private fun SwipeableArtwork(model: PlayerViewModel, track: Track?, playing: Boo
             },
             label = "track",
         ) {
-            Artwork(it, Modifier.aspectRatio(1f), 48.dp, ART_LARGE, lift = 28.dp)
+            val prefs = LocalPrefs.current
+            val corner = when (prefs.artShape) {
+                ArtShape.ROUNDED -> 48.dp * (prefs.corners / 100f)
+                ArtShape.SQUARE -> 4.dp
+                ArtShape.CIRCLE, ArtShape.VINYL -> 1000.dp
+            }
+            if (prefs.artShape == ArtShape.VINYL) {
+                Record(it, playing)
+            } else {
+                Artwork(it, Modifier.aspectRatio(1f), corner, ART_LARGE, lift = 28.dp)
+            }
         }
     }
 }
@@ -387,23 +451,28 @@ private fun SwipeableArtwork(model: PlayerViewModel, track: Track?, playing: Boo
 @Composable
 private fun Controls(model: PlayerViewModel, state: PlayerUiState) {
     val corner by animateDpAsState(if (state.isPlaying) 32.dp else 48.dp, label = "play shape")
+    val scale = when (LocalPrefs.current.buttonSize) {
+        Step.SMALL -> 0.78f
+        Step.NORMAL -> 1f
+        Step.LARGE -> 1.14f
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        FilledTonalIconButton(model::previous, Modifier.weight(1f).height(88.dp).lifted(36.dp), shape = RoundedCornerShape(36.dp)) {
-            Icon(Icons.Rounded.SkipPrevious, "Назад", Modifier.size(36.dp))
+        FilledTonalIconButton(model::previous, Modifier.weight(1f).height(88.dp * scale).lifted(36.dp), shape = RoundedCornerShape(36.dp)) {
+            Icon(Icons.Rounded.SkipPrevious, "Назад", Modifier.size(36.dp * scale))
         }
         FilledIconButton(
             model::togglePlay,
-            Modifier.weight(1.6f).height(96.dp).lifted(corner),
+            Modifier.weight(1.6f).height(96.dp * scale).lifted(corner),
             shape = RoundedCornerShape(corner),
         ) {
             Icon(
                 if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 "Играть или пауза",
-                Modifier.size(48.dp),
+                Modifier.size(48.dp * scale),
             )
         }
-        FilledTonalIconButton(model::next, Modifier.weight(1f).height(88.dp).lifted(36.dp), shape = RoundedCornerShape(36.dp)) {
-            Icon(Icons.Rounded.SkipNext, "Вперёд", Modifier.size(36.dp))
+        FilledTonalIconButton(model::next, Modifier.weight(1f).height(88.dp * scale).lifted(36.dp), shape = RoundedCornerShape(36.dp)) {
+            Icon(Icons.Rounded.SkipNext, "Вперёд", Modifier.size(36.dp * scale))
         }
     }
 }
@@ -455,20 +524,6 @@ private fun QueuePanel(model: PlayerViewModel, state: PlayerUiState) {
             )
         }
     }
-}
-
-@Composable
-private fun LyricsPanel(model: PlayerViewModel, track: Track?) {
-    val lyrics by produceState<String?>(null, track?.id) {
-        value = null
-        value = track?.let { model.tags(it).lyrics ?: "В этом файле нет текста песни" }
-    }
-    Text(
-        lyrics ?: "Загрузка…",
-        Modifier.fillMaxSize().glassPane(28, shadow = false).verticalScroll(rememberScrollState()).padding(20.dp),
-        style = MaterialTheme.typography.titleMedium,
-        textAlign = TextAlign.Center,
-    )
 }
 
 @Composable

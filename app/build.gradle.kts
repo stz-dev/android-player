@@ -66,6 +66,9 @@ dependencies {
 
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-session:$media3")
+    implementation("androidx.media3:media3-decoder:$media3")
+    // FLAC decoder built from source by scripts/build_ffmpeg_decoder.sh.
+    implementation(files("libs/ffmpeg-decoder.aar"))
 
     implementation("dev.chrisbanes.haze:haze:1.7.3")
     implementation("androidx.palette:palette:1.0.0")

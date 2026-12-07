@@ -19,7 +19,20 @@ enum class Accent(val label: String, val hue: Float?) {
     PURPLE("Фиолетовый", 270f),
     ORANGE("Оранжевый", 28f),
     PINK("Розовый", 335f),
+    CUSTOM("Свой", null),
 }
+
+/** One three-step scale for buttons, text, list rows and lyrics. */
+enum class Size(val label: String) { SMALL("Меньше"), NORMAL("Обычно"), LARGE("Больше") }
+
+enum class ArtShape(val label: String) {
+    ROUNDED("Скруглённая"),
+    SQUARE("Квадрат"),
+    CIRCLE("Круг"),
+    VINYL("Пластинка"),
+}
+
+enum class SeekStyle(val label: String) { WAVE("Волна"), LINE("Прямая") }
 
 enum class Transition(val label: String) { GAPLESS("Без пауз"), PAUSE("Пауза 2 с"), FADE("Затухание") }
 
@@ -39,6 +52,21 @@ data class Prefs(
     val maxVolumePercent: Int = UsbDacPreferences.DEFAULT_MAX_VOLUME_PERCENT,
     val grid: Boolean = true,
     val sort: SortOrder = SortOrder.LATEST,
+    val hiRes: Boolean = false,
+    val onlineLyrics: Boolean = true,
+    val customHue: Int = 200,
+    val amoled: Boolean = false,
+    val backdrop: Int = 50,
+    val corners: Int = 100,
+    val artShape: ArtShape = ArtShape.ROUNDED,
+    val seekStyle: SeekStyle = SeekStyle.WAVE,
+    val showVolume: Boolean = true,
+    val showFormat: Boolean = true,
+    val buttonSize: Size = Size.NORMAL,
+    val textSize: Size = Size.NORMAL,
+    val listDensity: Size = Size.NORMAL,
+    val lyricsSize: Size = Size.NORMAL,
+    val lyricsCentered: Boolean = false,
 )
 
 /** App settings; also the settings contract of the USB driver. */
@@ -78,6 +106,21 @@ class Settings(context: Context) : UsbDacPreferences {
             maxVolumePercent = store.getInt("maxVolumePercent", d.maxVolumePercent),
             grid = store.getBoolean("grid", d.grid),
             sort = stored("sort", d.sort),
+            hiRes = store.getBoolean("hiRes", d.hiRes),
+            onlineLyrics = store.getBoolean("onlineLyrics", d.onlineLyrics),
+            customHue = store.getInt("customHue", d.customHue),
+            amoled = store.getBoolean("amoled", d.amoled),
+            backdrop = store.getInt("backdrop", d.backdrop),
+            corners = store.getInt("corners", d.corners),
+            artShape = stored("artShape", d.artShape),
+            seekStyle = stored("seekStyle", d.seekStyle),
+            showVolume = store.getBoolean("showVolume", d.showVolume),
+            showFormat = store.getBoolean("showFormat", d.showFormat),
+            buttonSize = stored("buttonSize", d.buttonSize),
+            textSize = stored("textSize", d.textSize),
+            listDensity = stored("listDensity", d.listDensity),
+            lyricsSize = stored("lyricsSize", d.lyricsSize),
+            lyricsCentered = store.getBoolean("lyricsCentered", d.lyricsCentered),
         )
     }
 
@@ -99,6 +142,21 @@ class Settings(context: Context) : UsbDacPreferences {
             .putInt("maxVolumePercent", new.maxVolumePercent)
             .putBoolean("grid", new.grid)
             .putInt("sort", new.sort.ordinal)
+            .putBoolean("hiRes", new.hiRes)
+            .putBoolean("onlineLyrics", new.onlineLyrics)
+            .putInt("customHue", new.customHue)
+            .putBoolean("amoled", new.amoled)
+            .putInt("backdrop", new.backdrop)
+            .putInt("corners", new.corners)
+            .putInt("artShape", new.artShape.ordinal)
+            .putInt("seekStyle", new.seekStyle.ordinal)
+            .putBoolean("showVolume", new.showVolume)
+            .putBoolean("showFormat", new.showFormat)
+            .putInt("buttonSize", new.buttonSize.ordinal)
+            .putInt("textSize", new.textSize.ordinal)
+            .putInt("listDensity", new.listDensity.ordinal)
+            .putInt("lyricsSize", new.lyricsSize.ordinal)
+            .putBoolean("lyricsCentered", new.lyricsCentered)
             .apply()
         _flow.value = new
         if (new.outputMode != old.outputMode) {

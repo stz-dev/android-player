@@ -15,8 +15,8 @@
             </gradient>
         </aapt:attr>
     </path>
-    <path android:fillColor="#FF5FD6B4" android:pathData="M23,49a23,23 0,1 0,46 0a23,23 0,1 0,-46 0z" />
-    <path android:fillColor="#FF0F2B28" android:pathData="M39.5,49a6.5,6.5 0,1 0,13 0a6.5,6.5 0,1 0,-13 0z" />
+    <path android:fillColor="#FFE6E6E6" android:pathData="M23,49a23,23 0,1 0,46 0a23,23 0,1 0,-46 0z" />
+    <path android:fillColor="#FF141414" android:pathData="M39.5,49a6.5,6.5 0,1 0,13 0a6.5,6.5 0,1 0,-13 0z" />
     <path android:pathData="M36,62a27,27 0,1 0,54 0a27,27 0,1 0,-54 0z">
         <aapt:attr name="android:fillColor">
             <gradient android:type="radial" android:centerX="63" android:centerY="62" android:gradientRadius="27">
@@ -27,8 +27,8 @@
         </aapt:attr>
     </path>
     <path
-        android:fillColor="#52DFFFF5"
+        android:fillColor="#47FFFFFF"
         android:pathData="M39,59a23,23 0,1 0,46 0a23,23 0,1 0,-46 0z"
-        android:strokeColor="#FFDFFFF5"
+        android:strokeColor="#FFFFFFFF"
         android:strokeWidth="1.6" />
 </vector>

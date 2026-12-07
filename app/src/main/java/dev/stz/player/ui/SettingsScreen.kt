@@ -1,5 +1,8 @@
 package dev.stz.player.ui
 
+import dev.stz.player.ArtShape
+import dev.stz.player.SeekStyle
+import dev.stz.player.Size
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -48,24 +51,62 @@ fun SettingsScreen(model: PlayerViewModel, padding: PaddingValues, onOpen: (SubP
             }
         }
 
-        item { SectionTitle("Внешний вид") }
+        item { SectionTitle("Цвета и фон") }
         item {
             Group {
                 Choice("Тема", ThemeMode.entries, prefs.theme, { it.label }) { settings.update { copy(theme = it) } }
-                Choice("Акцентный цвет", Accent.entries, prefs.accent, { it.label }) { settings.update { copy(accent = it) } }
-                var preview by remember { mutableStateOf<Int?>(null) }
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Text("Размытие стекла: ${preview ?: prefs.blur}")
-                    BigSlider(
-                        prefs.blur / 60f,
-                        height = 12.dp,
-                        onChange = { preview = (it * 60).roundToInt() },
-                        onDone = {
-                            preview = null
-                            settings.update { copy(blur = (it * 60).roundToInt()) }
-                        },
-                    )
+                SwitchRow("Чисто чёрный фон", "Для AMOLED, в тёмной теме", prefs.amoled) {
+                    settings.update { copy(amoled = it) }
                 }
+                Choice("Акцентный цвет", Accent.entries, prefs.accent, { it.label }) { settings.update { copy(accent = it) } }
+                if (prefs.accent == Accent.CUSTOM) {
+                    SliderRow("Оттенок", prefs.customHue, 0..359, "°") { settings.update { copy(customHue = it) } }
+                }
+                SliderRow("Обложка на фоне", prefs.backdrop, 0..100, "%") { settings.update { copy(backdrop = it) } }
+                SliderRow("Размытие стекла", prefs.blur, 0..60, "") { settings.update { copy(blur = it) } }
+            }
+        }
+
+        item { SectionTitle("Формы и обложка") }
+        item {
+            Group {
+                Choice("Обложка в плеере", ArtShape.entries, prefs.artShape, { it.label }) {
+                    settings.update { copy(artShape = it) }
+                }
+                SliderRow("Скругление карточек", prefs.corners, 0..150, "%") { settings.update { copy(corners = it) } }
+            }
+        }
+
+        item { SectionTitle("Экран плеера") }
+        item {
+            Group {
+                Choice("Линия песни", SeekStyle.entries, prefs.seekStyle, { it.label }) {
+                    settings.update { copy(seekStyle = it) }
+                }
+                Choice("Кнопки управления", Size.entries, prefs.buttonSize, { it.label }) {
+                    settings.update { copy(buttonSize = it) }
+                }
+                SwitchRow("Ползунок громкости", null, prefs.showVolume) { settings.update { copy(showVolume = it) } }
+                SwitchRow("Формат файла и путь звука", null, prefs.showFormat) { settings.update { copy(showFormat = it) } }
+            }
+        }
+
+        item { SectionTitle("Текст и списки") }
+        item {
+            Group {
+                Choice("Размер шрифта", Size.entries, prefs.textSize, { it.label }) { settings.update { copy(textSize = it) } }
+                Choice("Высота строк в списках", Size.entries, prefs.listDensity, { it.label }) {
+                    settings.update { copy(listDensity = it) }
+                }
+                Choice("Размер субтитров", Size.entries, prefs.lyricsSize, { it.label }) {
+                    settings.update { copy(lyricsSize = it) }
+                }
+                SwitchRow("Субтитры по центру", null, prefs.lyricsCentered) { settings.update { copy(lyricsCentered = it) } }
+                SwitchRow(
+                    "Искать тексты в интернете",
+                    "На lrclib.net уходят название, исполнитель, альбом и длина песни",
+                    prefs.onlineLyrics,
+                ) { settings.update { copy(onlineLyrics = it) } }
             }
         }
 
@@ -136,6 +177,25 @@ private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChan
         supportingContent = subtitle?.let { { Text(it) } },
         trailingContent = { Switch(checked, onChange) },
     )
+}
+
+@Composable
+private fun SliderRow(title: String, value: Int, range: IntRange, unit: String, onSelect: (Int) -> Unit) {
+    var preview by remember { mutableStateOf<Int?>(null) }
+    val span = (range.last - range.first).toFloat()
+    fun of(fraction: Float) = range.first + (fraction * span).roundToInt()
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Text("$title: ${preview ?: value}$unit")
+        BigSlider(
+            (value - range.first) / span,
+            height = 12.dp,
+            onChange = { preview = of(it) },
+            onDone = {
+                preview = null
+                onSelect(of(it))
+            },
+        )
+    }
 }
 
 @Composable

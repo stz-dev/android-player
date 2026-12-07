@@ -42,7 +42,7 @@ class TagReaderTest {
             write(block(0, false, streamInfo(96000, 24)))
             write(block(4, true, vorbis))
         }
-        assertEquals(TagInfo(24, 96000, "Первая\nВторая"), read(file))
+        assertEquals(TagInfo(24, 96000, "[00:01.00]Первая\n[00:02.50]Вторая"), read(file))
     }
 
     @Test

@@ -1,5 +1,8 @@
 package dev.stz.player.ui
 
+import dev.stz.player.library.Lyrics
+import dev.stz.player.library.OnlineLyrics
+import dev.stz.player.library.parseLyrics
 import android.app.Application
 import android.content.ComponentName
 import android.media.AudioManager
@@ -130,6 +133,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         tagCache[track.id] = info
         info
+    }
+
+    private val onlineLyrics = OnlineLyrics(application)
+
+    /** Words from the file first; online only when the file has none with time marks. */
+    suspend fun lyrics(track: Track): Pair<Lyrics?, String> {
+        val own = parseLyrics(tags(track).lyrics)
+        if (own?.synced == true) return own to ""
+        if (!app.settings.prefs.onlineLyrics) {
+            return own to if (own == null) "В этом файле нет текста песни" else ""
+        }
+        return when (val result = withContext(Dispatchers.IO) { onlineLyrics.find(track) }) {
+            is OnlineLyrics.Result.Found -> {
+                val found = parseLyrics(result.text)
+                if (own != null && found?.synced != true) own to "" else found to "lrclib.net"
+            }
+            OnlineLyrics.Result.Missing -> own to if (own == null) "Текст этой песни не нашёлся" else ""
+            OnlineLyrics.Result.Offline -> own to if (own == null) "Нет связи с lrclib.net" else ""
+        }
     }
 
     private fun refreshQueue() {

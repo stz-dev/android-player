@@ -1,5 +1,7 @@
 package dev.stz.player.ui
 
+import dev.stz.player.SeekStyle
+import dev.stz.player.Size as Step
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Info
@@ -178,28 +180,38 @@ fun TrackRow(
 ) {
     val overlay = LocalOverlay.current
     val menu = { overlay.show { TrackMenu(model, track, playlistId) } }
-    ListItem(
-        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = menu),
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        leadingContent = { Artwork(track, Modifier.size(52.dp), 12.dp) },
-        headlineContent = {
+    val (art, space) = when (LocalPrefs.current.listDensity) {
+        Step.SMALL -> 42.dp to 4.dp
+        Step.NORMAL -> 52.dp to 10.dp
+        Step.LARGE -> 64.dp to 14.dp
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = menu)
+            .padding(start = 16.dp, end = 8.dp, top = space, bottom = space),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Artwork(track, Modifier.size(art), 12.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
             Text(
                 track.title,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyLarge,
                 color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
-        },
-        supportingContent = {
             val badge = qualityBadge(model, track)
             Text(
                 listOf(track.artist, formatTime(track.durationMs), badge).filter { it.isNotEmpty() }.joinToString(" · "),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        },
-        trailingContent = { IconButton(menu) { Icon(Icons.Rounded.MoreVert, "Действия") } },
-    )
+        }
+        IconButton(menu) { Icon(Icons.Rounded.MoreVert, "Действия") }
+    }
 }
 
 @Composable
@@ -211,7 +223,7 @@ fun TrackCard(model: PlayerViewModel, track: Track, active: Boolean, playlistId:
             .combinedClickable(onClick = onClick, onLongClick = { overlay.show { TrackMenu(model, track, playlistId) } }),
     ) {
         Box {
-            Artwork(track, Modifier.fillMaxWidth().aspectRatio(1f), 22.dp, ART_MEDIUM, lift = 10.dp)
+            Artwork(track, Modifier.fillMaxWidth().aspectRatio(1f), 22.dp * (LocalPrefs.current.corners / 100f), ART_MEDIUM, lift = 10.dp)
             val badge = qualityBadge(model, track)
             if (badge.isNotEmpty()) {
                 Text(
@@ -358,10 +370,11 @@ private fun Modifier.slideGestures(onDrag: (Float?) -> Unit, onDone: (Float) -> 
 @Composable
 fun WavySeekBar(value: Float, playing: Boolean, onChange: (Float) -> Unit, onDone: (Float) -> Unit) {
     var drag by remember { mutableStateOf<Float?>(null) }
-    val amplitude by animateDpAsState(if (playing && drag == null) 4.dp else 0.dp, tween(400), label = "wave")
+    val waves = LocalPrefs.current.seekStyle == SeekStyle.WAVE
+    val amplitude by animateDpAsState(if (waves && playing && drag == null) 4.dp else 0.dp, tween(400), label = "wave")
     var phase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(playing) {
-        if (!playing) return@LaunchedEffect
+    LaunchedEffect(playing, waves) {
+        if (!playing || !waves) return@LaunchedEffect
         var last = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->

@@ -1,5 +1,6 @@
 package dev.stz.player.ui
 
+import androidx.compose.material3.Switch
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.media.AudioDeviceInfo
@@ -66,10 +67,10 @@ fun title(mode: OutputMode) = when (mode) {
     OutputMode.USB_DRIVER -> "USB-драйвер (эксперимент)"
 }
 
-private fun description(mode: OutputMode) = when (mode) {
+private fun description(mode: OutputMode, hiRes: Boolean) = when (mode) {
     OutputMode.STANDARD -> "Звук идёт через микшер Android"
     OutputMode.SYSTEM_BIT_PERFECT -> "Android 14+, только 16 бит. Зависит от прошивки телефона"
-    OutputMode.USB_DRIVER -> "Напрямую на ЦАП в обход Android, сейчас 16 бит"
+    OutputMode.USB_DRIVER -> if (hiRes) "Напрямую на ЦАП в обход Android, FLAC до 24 бит" else "Напрямую на ЦАП в обход Android, 16 бит"
 }
 
 @Composable
@@ -83,6 +84,7 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
     var refresh by remember { mutableIntStateOf(0) }
     val mode = prefs.outputMode
     val status = outputLabel(model)
+    val playing by OutputStatus.flow.collectAsState()
     val systemInfo = remember(mode, devices, refresh) { SystemBitPerfect(context).describeSupport() }
     val dacName = devices.firstOrNull()?.displayName ?: remember(devices, refresh) {
         context.getSystemService(AudioManager::class.java)
@@ -95,6 +97,7 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
         appendLine("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
         appendLine("Режим: ${title(mode)}")
         appendLine("Статус: $status")
+        appendLine("Декодер: ${playing.decoder.ifEmpty { "ещё не запускался" }}, больше 16 бит: ${playing.decodedHighRes}")
         appendLine("--- Система")
         appendLine(systemInfo)
         appendLine("--- USB-драйвер")
@@ -144,7 +147,38 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { RadioButton(selected = mode == option, onClick = null) },
                     headlineContent = { Text(title(option)) },
-                    supportingContent = { Text(description(option)) },
+                    supportingContent = { Text(description(option, prefs.hiRes)) },
+                )
+            }
+        }
+        item { SectionTitle("Разрядность") }
+        item {
+            fun toggle() {
+                if (prefs.hiRes) {
+                    model.app.settings.update { copy(hiRes = false) }
+                } else {
+                    overlay.show {
+                        SectionTitle("Сначала вынь наушники из ушей")
+                        Text(
+                            "24 бита ещё не проверены на твоём телефоне, а прошлая попытка дала громкий " +
+                                "искажённый звук. Убавь громкость до минимума, включи FLAC и поднеси " +
+                                "наушник к уху. Если что-то не так, сразу выключи.",
+                            Modifier.padding(horizontal = 24.dp),
+                        )
+                        MenuRow(null, "Включить") {
+                            model.app.settings.update { copy(hiRes = true) }
+                            overlay.close()
+                        }
+                        MenuRow(null, "Отмена") { overlay.close() }
+                    }
+                }
+            }
+            Column(Modifier.padding(horizontal = 16.dp).glassPane(24).clickable { toggle() }) {
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    headlineContent = { Text("24 бита для FLAC (проверка)") },
+                    supportingContent = { Text("Свой декодер FFmpeg. Не действует в системном bit-perfect") },
+                    trailingContent = { Switch(checked = prefs.hiRes, onCheckedChange = { toggle() }) },
                 )
             }
         }
