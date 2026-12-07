@@ -8,7 +8,9 @@ val signingStore: String? = System.getenv("SIGNING_STORE_FILE")
 
 android {
     namespace = "dev.stz.player"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "dev.stz.player"
