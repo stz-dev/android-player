@@ -11,16 +11,22 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import dev.stz.player.PlayerApp
+import dev.stz.player.library.TagInfo
+import dev.stz.player.library.TagReader
 import dev.stz.player.library.Track
 import dev.stz.player.library.scanMusic
 import dev.stz.player.playback.PlaybackService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.FileNotFoundException
+import java.util.concurrent.ConcurrentHashMap
 
 data class PlayerUiState(
     val current: Track? = null,
@@ -31,16 +37,34 @@ data class PlayerUiState(
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val format: String = "",
     val volume: Float = 0f,
+    val queueIndex: Int = -1,
 )
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
     val app = application as PlayerApp
     private val audioManager = application.getSystemService(AudioManager::class.java)
 
-    private val _tracks = MutableStateFlow<List<Track>>(emptyList())
-    val tracks = _tracks.asStateFlow()
+    /** Everything found on the phone. */
+    private val _allTracks = MutableStateFlow<List<Track>>(emptyList())
+    val allTracks = _allTracks.asStateFlow()
+
+    /** What the library shows: without hidden folders and too short files. */
+    val tracks = combine(_allTracks, app.settings.flow) { all, prefs ->
+        all.filter { it.folder !in prefs.hiddenFolders && it.durationMs >= prefs.minDurationSec * 1000L }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     private val _state = MutableStateFlow(PlayerUiState())
     val state = _state.asStateFlow()
+
+    private val _queue = MutableStateFlow<List<Track>>(emptyList())
+    val queue = _queue.asStateFlow()
+
+    private var byId: Map<Long, Track> = emptyMap()
+    private val tagCache = ConcurrentHashMap<Long, TagInfo>()
+
+    private var shuffle = false
+    // The order before shuffling, to return to.
+    private var originalOrder: List<Long> = emptyList()
 
     private var controller: MediaController? = null
     private val controllerFuture = MediaController.Builder(
@@ -51,7 +75,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     init {
         controllerFuture.addListener({
             if (controllerFuture.isCancelled) return@addListener
-            controller = controllerFuture.get()
+            controller = controllerFuture.get().also {
+                it.addListener(object : Player.Listener {
+                    override fun onEvents(player: Player, events: Player.Events) {
+                        if (events.contains(Player.EVENT_TIMELINE_CHANGED)) refreshQueue()
+                        refresh()
+                    }
+                })
+            }
+            refreshQueue()
             refresh()
         }, ContextCompat.getMainExecutor(application))
 
@@ -65,32 +97,50 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun scan() {
         viewModelScope.launch {
-            _tracks.value = withContext(Dispatchers.IO) { scanMusic(app) }
+            val found = withContext(Dispatchers.IO) { scanMusic(app) }
+            byId = found.associateBy { it.id }
+            tagCache.clear()
+            _allTracks.value = found
+            refreshQueue()
             refresh()
+        }
+    }
+
+    suspend fun tags(track: Track): TagInfo = tagCache[track.id] ?: withContext(Dispatchers.IO) {
+        val info = try {
+            app.contentResolver.openInputStream(track.uri)?.use(TagReader::read) ?: TagInfo()
+        } catch (e: FileNotFoundException) {
+            TagInfo()
+        }
+        tagCache[track.id] = info
+        info
+    }
+
+    private fun refreshQueue() {
+        val player = controller ?: return
+        _queue.value = (0 until player.mediaItemCount).mapNotNull {
+            byId[player.getMediaItemAt(it).mediaId.toLongOrNull()]
         }
     }
 
     private fun refresh() {
         val player = controller
         val id = player?.currentMediaItem?.mediaId?.toLongOrNull()
-        val list = _tracks.value
         // Nothing loaded yet: offer the track from the previous session.
-        val shownId = id ?: app.settings.lastTrackId
-        val track = list.firstOrNull { it.id == shownId }
+        val track = byId[id ?: app.settings.lastTrackId]
+        val restored = if (app.settings.prefs.restorePosition) app.settings.lastPositionMs else 0
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        _state.update {
-            PlayerUiState(
-                current = track,
-                isPlaying = player?.isPlaying == true,
-                positionMs = if (id != null) player.currentPosition else app.settings.lastPositionMs,
-                durationMs = player?.duration?.takeIf { d -> d != C.TIME_UNSET && id != null }
-                    ?: track?.durationMs ?: 0,
-                shuffle = player?.shuffleModeEnabled == true,
-                repeatMode = player?.repeatMode ?: Player.REPEAT_MODE_OFF,
-                format = formatLabel(player),
-                volume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat(),
-            )
-        }
+        _state.value = PlayerUiState(
+            current = track,
+            isPlaying = player?.isPlaying == true,
+            positionMs = if (id != null) player.currentPosition else restored,
+            durationMs = player?.duration?.takeIf { it != C.TIME_UNSET && id != null } ?: track?.durationMs ?: 0,
+            shuffle = shuffle,
+            repeatMode = player?.repeatMode ?: Player.REPEAT_MODE_OFF,
+            format = formatLabel(player),
+            volume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat(),
+            queueIndex = if (id != null) player.currentMediaItemIndex else -1,
+        )
     }
 
     private fun formatLabel(player: Player?): String {
@@ -104,7 +154,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         ).joinToString(" · ")
     }
 
-    fun play(list: List<Track>, index: Int, positionMs: Long = 0) {
+    private fun load(list: List<Track>, index: Int, positionMs: Long) {
         val player = controller ?: return
         player.setMediaItems(list.map { it.toMediaItem() }, index, positionMs)
         player.prepare()
@@ -112,20 +162,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         refresh()
     }
 
-    fun shuffleAll() {
-        val list = _tracks.value
+    /** Starts [list] at [index], keeping the shuffle choice. */
+    fun play(list: List<Track>, index: Int, positionMs: Long = 0) {
+        val chosen = list.getOrNull(index) ?: return
+        originalOrder = list.map { it.id }
+        if (shuffle) {
+            load(listOf(chosen) + (list - chosen).shuffled(), 0, positionMs)
+        } else {
+            load(list, index, positionMs)
+        }
+    }
+
+    fun shuffleAll(list: List<Track> = tracks.value) {
         if (list.isEmpty()) return
-        controller?.shuffleModeEnabled = true
+        shuffle = true
         play(list, list.indices.random())
     }
 
     fun togglePlay() {
         val player = controller ?: return
         if (player.mediaItemCount == 0) {
-            val list = _tracks.value
+            val list = tracks.value
             val index = list.indexOfFirst { it.id == app.settings.lastTrackId }
-            if (index >= 0) play(list, index, app.settings.lastPositionMs)
-            else if (list.isNotEmpty()) play(list, 0)
+            val restored = if (app.settings.prefs.restorePosition) app.settings.lastPositionMs else 0
+            if (index >= 0) play(list, index, restored) else play(list, 0)
         } else if (player.isPlaying) {
             player.pause()
         } else {
@@ -137,10 +197,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun next() { controller?.seekToNext() }
     fun previous() { controller?.seekToPrevious() }
+    /** Always the previous track, unlike [previous], which may restart the current one. */
+    fun previousTrack() { controller?.seekToPreviousMediaItem() }
     fun seekTo(positionMs: Long) { controller?.seekTo(positionMs) }
 
+    /** Reorders the upcoming part of the queue, so the queue screen is always the play order. */
     fun toggleShuffle() {
-        controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+        shuffle = !shuffle
+        val player = controller
+        if (player != null && player.mediaItemCount > 0) {
+            val items = _queue.value
+            val at = player.currentMediaItemIndex
+            if (shuffle) originalOrder = items.map { it.id }
+            val upcoming = items.drop(at + 1)
+            val reordered = if (shuffle) {
+                upcoming.shuffled()
+            } else {
+                upcoming.sortedBy { originalOrder.indexOf(it.id).let { i -> if (i < 0) Int.MAX_VALUE else i } }
+            }
+            player.replaceMediaItems(at + 1, player.mediaItemCount, reordered.map { it.toMediaItem() })
+        }
         refresh()
     }
 
@@ -154,6 +230,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         refresh()
     }
+
+    fun playNext(track: Track) {
+        val player = controller ?: return
+        if (player.mediaItemCount == 0) load(listOf(track), 0, 0)
+        else player.addMediaItem(player.currentMediaItemIndex + 1, track.toMediaItem())
+    }
+
+    fun addToQueue(track: Track) {
+        val player = controller ?: return
+        if (player.mediaItemCount == 0) load(listOf(track), 0, 0) else player.addMediaItem(track.toMediaItem())
+    }
+
+    fun jumpTo(index: Int) {
+        controller?.let {
+            it.seekTo(index, 0)
+            it.prepare()
+            it.play()
+        }
+    }
+
+    fun moveInQueue(from: Int, to: Int) {
+        val player = controller ?: return
+        if (to in 0 until player.mediaItemCount) player.moveMediaItem(from, to)
+    }
+
+    fun removeFromQueue(index: Int) { controller?.removeMediaItem(index) }
 
     fun setVolume(fraction: Float) {
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)

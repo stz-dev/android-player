@@ -58,6 +58,8 @@ dependencies {
     implementation("androidx.media3:media3-session:$media3")
 
     implementation("dev.chrisbanes.haze:haze:1.7.3")
+    implementation("androidx.palette:palette:1.0.0")
+    testImplementation("junit:junit:4.13.2")
     implementation("com.github.ostrichbat2k:libusbdac:v0.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 

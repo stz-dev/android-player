@@ -16,9 +16,15 @@ data class Track(
     val albumId: Long,
     val durationMs: Long,
     val addedAt: Long,
+    val folder: String,
+    val mimeType: String,
+    val bitrate: Int,
 ) {
     val uri: Uri
         get() = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+
+    val isLossless: Boolean
+        get() = mimeType.substringAfter('/').removePrefix("x-") in setOf("flac", "wav", "alac", "aiff")
 
     fun toMediaItem(): MediaItem = MediaItem.Builder()
         .setMediaId(id.toString())
@@ -46,6 +52,9 @@ fun scanMusic(context: Context): List<Track> {
         MediaStore.Audio.Media.ALBUM_ID,
         MediaStore.Audio.Media.DURATION,
         MediaStore.Audio.Media.DATE_ADDED,
+        MediaStore.Audio.Media.RELATIVE_PATH,
+        MediaStore.Audio.Media.MIME_TYPE,
+        MediaStore.Audio.Media.BITRATE,
     )
     val tracks = mutableListOf<Track>()
     context.contentResolver.query(
@@ -66,6 +75,9 @@ fun scanMusic(context: Context): List<Track> {
                 albumId = c.getLong(4),
                 durationMs = c.getLong(5),
                 addedAt = c.getLong(6),
+                folder = text(7, "").trimEnd('/').ifEmpty { "Корень памяти" },
+                mimeType = text(8, ""),
+                bitrate = c.getInt(9),
             )
         }
     }

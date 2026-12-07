@@ -16,6 +16,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,11 +26,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
@@ -40,25 +41,26 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
@@ -67,11 +69,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         setContent {
-            MaterialTheme(colorScheme = dynamicDarkColorScheme(LocalContext.current)) {
-                Root(model)
+            val prefs by model.app.settings.flow.collectAsState()
+            val state by model.state.collectAsState()
+            val dark = isDark(prefs.theme)
+            LaunchedEffect(dark) {
+                val clear = android.graphics.Color.TRANSPARENT
+                val bars = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+            }
+            AppTheme(prefs.accent, dark, state.current) {
+                val overlay = remember { Overlay() }
+                CompositionLocalProvider(LocalBlur provides prefs.blur, LocalOverlay provides overlay) {
+                    Root(model, state, overlay)
+                }
             }
         }
     }
@@ -80,11 +91,11 @@ class MainActivity : ComponentActivity() {
 private enum class Page(val label: String, val icon: ImageVector) {
     HOME("Главная", Icons.Rounded.Home),
     LIBRARY("Библиотека", Icons.Rounded.LibraryMusic),
-    OUTPUT("Вывод", Icons.Rounded.GraphicEq),
+    SETTINGS("Настройки", Icons.Rounded.Settings),
 }
 
 @Composable
-private fun Root(model: PlayerViewModel) {
+private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay) {
     val context = LocalContext.current
     val permission = if (Build.VERSION.SDK_INT >= 33) {
         Manifest.permission.READ_MEDIA_AUDIO
@@ -100,40 +111,56 @@ private fun Root(model: PlayerViewModel) {
     }
 
     val tracks by model.tracks.collectAsState()
-    val state by model.state.collectAsState()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
+    var sub by rememberSaveable { mutableStateOf<SubPage?>(null) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
-    val haze = rememberHazeState()
+    val barHaze = rememberHazeState()
+    val dialogHaze = rememberHazeState()
 
-    Box(Modifier.fillMaxSize()) {
-        Scaffold(bottomBar = { BottomPanel(model, state, haze, page, { page = it }) { playerOpen = true } }) { padding ->
-            // Content runs under the bottom panel so the panel has something to blur.
-            Box(Modifier.fillMaxSize().hazeSource(haze)) {
-                if (!granted) {
-                    Column(
-                        Modifier.fillMaxSize().padding(32.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text("Нужен доступ к музыке на телефоне")
-                        Button(onClick = { ask.launch(permission) }) { Text("Разрешить") }
-                    }
-                } else {
-                    when (page) {
-                        Page.HOME -> HomeScreen(model, tracks, state, padding) { page = Page.OUTPUT }
-                        Page.LIBRARY -> LibraryScreen(model, tracks, state, padding)
-                        Page.OUTPUT -> OutputScreen(model, padding)
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box {
+            // Everything a dialog may blur.
+            Box(Modifier.fillMaxSize().hazeSource(dialogHaze)) {
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    bottomBar = {
+                        BottomPanel(model, state, barHaze, page, { page = it; sub = null }) { playerOpen = true }
+                    },
+                ) { padding ->
+                    // Content runs under the bottom panel so the panel has something to blur.
+                    Box(Modifier.fillMaxSize().hazeSource(barHaze)) {
+                        Backdrop(state.current, 0.82f)
+                        if (!granted) {
+                            Column(
+                                Modifier.fillMaxSize().padding(32.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text("Нужен доступ к музыке на телефоне")
+                                Button(onClick = { ask.launch(permission) }) { Text("Разрешить") }
+                            }
+                        } else {
+                            val back = { sub = null }
+                            BackHandler(sub != null) { sub = null }
+                            when (sub) {
+                                SubPage.OUTPUT -> OutputScreen(model, padding, back)
+                                SubPage.STATS -> StatsScreen(model, padding, back)
+                                SubPage.FOLDERS -> FoldersScreen(model, padding, back)
+                                null -> when (page) {
+                                    Page.HOME -> HomeScreen(model, tracks, state, padding) { sub = it }
+                                    Page.LIBRARY -> LibraryScreen(model, tracks, state, padding)
+                                    Page.SETTINGS -> SettingsScreen(model, padding) { sub = it }
+                                }
+                            }
+                        }
                     }
                 }
+                AnimatedVisibility(playerOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
+                    NowPlayingScreen(model, state) { playerOpen = false }
+                }
             }
-        }
-        AnimatedVisibility(
-            playerOpen,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
-        ) {
-            BackHandler { playerOpen = false }
-            NowPlayingScreen(model, state) { playerOpen = false }
+            OverlayHost(overlay, dialogHaze)
         }
     }
 }
@@ -147,22 +174,20 @@ private fun BottomPanel(
     onPage: (Page) -> Unit,
     onOpenPlayer: () -> Unit,
 ) {
-    val glass = MaterialTheme.colorScheme.surfaceContainer
-    Column(
-        Modifier.hazeEffect(haze) {
-            blurRadius = 28.dp
-            backgroundColor = glass
-            tints = listOf(HazeTint(glass.copy(alpha = 0.55f)))
-            noiseFactor = 0.08f
-        }
-    ) {
+    Column(Modifier.frosted(haze)) {
         state.current?.let { track ->
             LinearProgressIndicator(
                 progress = { state.positionMs.toFloat() / state.durationMs.coerceAtLeast(1) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
             Row(
-                Modifier.clickable(onClick = onOpenPlayer).padding(horizontal = 16.dp, vertical = 10.dp),
+                Modifier
+                    // Swipe up to open the player.
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures { _, delta -> if (delta < -12) onOpenPlayer() }
+                    }
+                    .clickable(onClick = onOpenPlayer)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Artwork(track, Modifier.size(52.dp), 14.dp)

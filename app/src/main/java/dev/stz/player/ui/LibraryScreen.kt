@@ -1,0 +1,282 @@
+package dev.stz.player.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.ViewList
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import dev.stz.player.SortOrder
+import dev.stz.player.library.Track
+
+private enum class LibraryTab(val label: String) {
+    SONGS("Песни"), ALBUMS("Альбомы"), ARTISTS("Исполнители"), FOLDERS("Папки"), PLAYLISTS("Плейлисты")
+}
+
+private enum class QualityFilter(val label: String) {
+    ALL("Все"), LOSSLESS("Lossless"), LOSSY("Сжатые"), FAVORITES("Избранное")
+}
+
+private fun LazyGridScope.wide(content: @Composable () -> Unit) {
+    item(span = { GridItemSpan(maxLineSpan) }) { content() }
+}
+
+@Composable
+fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiState, padding: PaddingValues) {
+    val user by model.app.userData.flow.collectAsState()
+    val prefs by model.app.settings.flow.collectAsState()
+    val overlay = LocalOverlay.current
+
+    var query by rememberSaveable { mutableStateOf("") }
+    var tab by rememberSaveable { mutableStateOf(LibraryTab.SONGS) }
+    var filter by rememberSaveable { mutableStateOf(QualityFilter.ALL) }
+    // Name of the opened album, artist or folder, or the id of the opened playlist.
+    var group by rememberSaveable { mutableStateOf<String?>(null) }
+    BackHandler(group != null) { group = null }
+
+    val found = tracks.filter {
+        query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true)
+    }.filter {
+        when (filter) {
+            QualityFilter.ALL -> true
+            QualityFilter.LOSSLESS -> it.isLossless
+            QualityFilter.LOSSY -> !it.isLossless
+            QualityFilter.FAVORITES -> it.id in user.favorites
+        }
+    }
+    val sorted = when (prefs.sort) {
+        SortOrder.LATEST -> found.sortedByDescending { it.addedAt }
+        SortOrder.TITLE -> found.sortedBy { it.title.lowercase() }
+        SortOrder.ARTIST -> found.sortedBy { it.artist.lowercase() }
+        SortOrder.DURATION -> found.sortedByDescending { it.durationMs }
+    }
+    val keyOf: (Track) -> String = {
+        when (tab) {
+            LibraryTab.ALBUMS -> it.album
+            LibraryTab.FOLDERS -> it.folder
+            else -> it.artist
+        }
+    }
+    val playlist = if (tab == LibraryTab.PLAYLISTS) user.playlists.firstOrNull { it.id.toString() == group } else null
+    val shown = when {
+        playlist != null -> {
+            val byId = found.associateBy { it.id }
+            playlist.trackIds.mapNotNull { byId[it] }
+        }
+        group != null -> sorted.filter { keyOf(it) == group }
+        else -> sorted
+    }
+    val showTracks = tab == LibraryTab.SONGS || (group != null && (tab != LibraryTab.PLAYLISTS || playlist != null))
+
+    val haze = rememberHazeState()
+    val gridState = rememberLazyGridState()
+    val collapsed by remember { derivedStateOf { gridState.firstVisibleItemIndex > 0 } }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(if (prefs.grid && showTracks) 3 else 1),
+            state = gridState,
+            modifier = Modifier.fillMaxSize().hazeSource(haze),
+            contentPadding = padding,
+        ) {
+            wide { ScreenTitle("Библиотека") }
+            wide {
+                TextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+                    placeholder = { Text("Поиск по библиотеке") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    singleLine = true,
+                    shape = CircleShape,
+                    colors = TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                )
+            }
+            wide {
+                LazyRow(
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(LibraryTab.entries) {
+                        FilterChip(selected = tab == it, onClick = { tab = it; group = null }, label = { Text(it.label) })
+                    }
+                }
+            }
+            wide {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(QualityFilter.entries) {
+                        FilterChip(selected = filter == it, onClick = { filter = it }, label = { Text(it.label) })
+                    }
+                }
+            }
+            wide {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        when {
+                            playlist != null -> "‹ ${playlist.name}"
+                            group != null -> "‹ $group"
+                            else -> "Песен: ${found.size}"
+                        },
+                        Modifier.weight(1f).clickable(enabled = group != null) { group = null }.padding(8.dp),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    IconButton(model::scan) { Icon(Icons.Rounded.Refresh, "Обновить") }
+                    IconButton({ model.shuffleAll(if (showTracks) shown else sorted) }) {
+                        Icon(Icons.Rounded.Shuffle, "Перемешать")
+                    }
+                    IconButton({
+                        overlay.show {
+                            SectionTitle("Сортировка")
+                            SortOrder.entries.forEach { order ->
+                                MenuRow(Icons.AutoMirrored.Rounded.Sort, order.label) {
+                                    model.app.settings.update { copy(sort = order) }
+                                    overlay.close()
+                                }
+                            }
+                        }
+                    }) { Icon(Icons.AutoMirrored.Rounded.Sort, "Сортировка") }
+                    FilledTonalIconButton({ model.app.settings.update { copy(grid = !grid) } }) {
+                        Icon(if (prefs.grid) Icons.Rounded.ViewList else Icons.Rounded.GridView, "Вид списка")
+                    }
+                }
+            }
+
+            if (playlist != null) {
+                wide {
+                    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton({
+                            overlay.show {
+                                NameForm("Название", playlist.name, "Переименовать") {
+                                    model.app.userData.renamePlaylist(playlist.id, it)
+                                    overlay.close()
+                                }
+                            }
+                        }) { Text("Переименовать") }
+                        FilledTonalButton({
+                            overlay.show {
+                                SectionTitle("Удалить «${playlist.name}»?")
+                                MenuRow(null, "Да, удалить") {
+                                    model.app.userData.deletePlaylist(playlist.id)
+                                    group = null
+                                    overlay.close()
+                                }
+                                MenuRow(null, "Отмена") { overlay.close() }
+                            }
+                        }) { Text("Удалить") }
+                    }
+                }
+            }
+
+            if (showTracks) {
+                items(shown.size, key = { shown[it].id }) { index ->
+                    val track = shown[index]
+                    val active = track.id == state.current?.id
+                    if (prefs.grid) {
+                        TrackCard(model, track, active, playlist?.id) { model.play(shown, index) }
+                    } else {
+                        TrackRow(model, track, active, playlist?.id) { model.play(shown, index) }
+                    }
+                }
+            } else if (tab == LibraryTab.PLAYLISTS) {
+                wide {
+                    MenuRow(Icons.AutoMirrored.Rounded.QueueMusic, "+ Новый плейлист") {
+                        overlay.show {
+                            NameForm("Новый плейлист", "", "Создать") {
+                                model.app.userData.createPlaylist(it)
+                                overlay.close()
+                            }
+                        }
+                    }
+                }
+                items(user.playlists.size, span = { GridItemSpan(maxLineSpan) }) { index ->
+                    val item = user.playlists[index]
+                    ListItem(
+                        modifier = Modifier.clickable { group = item.id.toString() },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.size(40.dp)) },
+                        headlineContent = { Text(item.name) },
+                        supportingContent = { Text("Песен: ${item.trackIds.size}") },
+                        trailingContent = { Icon(Icons.Rounded.MoreVert, null) },
+                    )
+                }
+            } else {
+                val groups = found.groupBy(keyOf).toSortedMap(String.CASE_INSENSITIVE_ORDER).entries.toList()
+                items(groups.size, span = { GridItemSpan(maxLineSpan) }) { index ->
+                    val (name, songs) = groups[index]
+                    ListItem(
+                        modifier = Modifier.clickable { group = name },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = {
+                            if (tab == LibraryTab.FOLDERS) Icon(Icons.Rounded.Folder, null, Modifier.size(40.dp))
+                            else Artwork(songs.first(), Modifier.size(52.dp), 12.dp)
+                        },
+                        headlineContent = { Text(name) },
+                        supportingContent = { Text("Песен: ${songs.size}") },
+                    )
+                }
+            }
+        }
+        AnimatedVisibility(collapsed, enter = fadeIn(), exit = fadeOut()) {
+            Row(Modifier.fillMaxWidth().frosted(haze).statusBarsPadding().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Text("Библиотека", style = MaterialTheme.typography.titleLarge)
+            }
+        }
+    }
+}

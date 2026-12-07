@@ -7,6 +7,8 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.os.PowerManager
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -25,16 +27,23 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.stz.player.OutputMode
 import dev.stz.player.PlayerApp
+import dev.stz.player.Transition
 import dev.stz.player.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.ostrichbat2k.usbdac.streaming.RoutingAudioSink
+
+private const val FADE_MS = 2_000f
+private const val TRACK_PAUSE_MS = 2_000L
 
 class PlaybackService : MediaSessionService() {
     private val app get() = application as PlayerApp
@@ -42,14 +51,38 @@ class PlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private lateinit var systemBitPerfect: SystemBitPerfect
     private var session: MediaSession? = null
+    private var resumeJob: Job? = null
+
+    // Statistics for the item that is playing now.
+    private var listenedId = -1L
+    private var listenedMs = 0L
+    private var playCounted = false
 
     private val deviceCallback = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = onDevicesChanged()
+        // The first call only lists what is already connected.
+        private var primed = false
+
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+            if (!primed) {
+                primed = true
+                return
+            }
+            onDevicesChanged()
+            val prefs = app.settings.prefs
+            // The USB driver removes and returns the device itself, which is not a plug-in.
+            if (prefs.resumeOnConnect && prefs.outputMode != OutputMode.USB_DRIVER &&
+                added.any { it.isSink && it.type in HEADPHONES } && player.mediaItemCount > 0
+            ) {
+                player.prepare()
+                player.play()
+            }
+        }
+
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = onDevicesChanged()
     }
 
     private fun onDevicesChanged() {
-        if (app.settings.outputMode == OutputMode.SYSTEM_BIT_PERFECT) restartOutput()
+        if (app.settings.prefs.outputMode == OutputMode.SYSTEM_BIT_PERFECT) restartOutput()
     }
 
     override fun onCreate() {
@@ -82,7 +115,7 @@ class PlaybackService : MediaSessionService() {
                     .build(),
                 true,
             )
-            .setHandleAudioBecomingNoisy(true)
+            .setHandleAudioBecomingNoisy(app.settings.prefs.pauseOnUnplug)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
 
@@ -103,14 +136,23 @@ class PlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                resumeJob?.cancel()
                 // Hand the DAC back at once when another app takes audio focus.
                 if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
                     app.usb.releaseClaim(delayMs = 0)
                 }
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) onTrackEnded()
             }
 
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = saveProgress()
-            override fun onIsPlayingChanged(isPlaying: Boolean) = saveProgress()
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                listenedId = -1
+                saveProgress()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                saveProgress()
+                if (!isPlaying) app.userData.save()
+            }
         })
 
         session = MediaSession.Builder(this, player)
@@ -133,7 +175,7 @@ class PlaybackService : MediaSessionService() {
         getSystemService(AudioManager::class.java).registerAudioDeviceCallback(deviceCallback, null)
 
         scope.launch {
-            app.settings.outputModeFlow.drop(1).collect { mode ->
+            app.settings.flow.map { it.outputMode }.distinctUntilChanged().drop(1).collect { mode ->
                 if (mode != OutputMode.SYSTEM_BIT_PERFECT) {
                     systemBitPerfect.clear()
                     OutputStatus.flow.update { it.copy(systemMessage = "", systemBitPerfect = false) }
@@ -142,16 +184,91 @@ class PlaybackService : MediaSessionService() {
             }
         }
         scope.launch {
-            while (true) {
-                delay(5_000)
-                if (player.isPlaying) saveProgress()
+            app.settings.flow.map { it.pauseOnUnplug }.distinctUntilChanged().collect {
+                player.setHandleAudioBecomingNoisy(it)
+            }
+        }
+        scope.launch { tickForever() }
+    }
+
+    private suspend fun tickForever() {
+        var previous = SystemClock.elapsedRealtime()
+        var sinceSave = 0L
+        while (true) {
+            val fading = applyFade()
+            delay(if (fading) 100 else 500)
+            val now = SystemClock.elapsedRealtime()
+            val passed = (now - previous).coerceAtMost(1_000)
+            previous = now
+
+            val sleep = SleepTimer.flow.value
+            if (sleep is Sleep.At && now >= sleep.deadlineMs) {
+                player.pause()
+                SleepTimer.flow.value = null
+            }
+            player.pauseAtEndOfMediaItems =
+                SleepTimer.flow.value == Sleep.EndOfTrack || app.settings.prefs.transition == Transition.PAUSE
+
+            if (player.isPlaying) {
+                countListening(passed)
+                sinceSave += passed
+                if (sinceSave >= 5_000) {
+                    sinceSave = 0
+                    saveProgress()
+                    app.userData.save()
+                }
             }
         }
     }
 
+    /** Fading changes the samples, so it is limited to the ordinary output. */
+    private fun applyFade(): Boolean {
+        val prefs = app.settings.prefs
+        val active = prefs.transition == Transition.FADE && prefs.outputMode == OutputMode.STANDARD &&
+            player.isPlaying && player.duration != C.TIME_UNSET
+        val volume = if (active) {
+            val edge = minOf(player.currentPosition, player.duration - player.currentPosition)
+            (edge / FADE_MS).coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+        if (player.volume != volume) player.volume = volume
+        return active
+    }
+
+    private fun onTrackEnded() {
+        if (SleepTimer.flow.value == Sleep.EndOfTrack) {
+            SleepTimer.flow.value = null
+            return
+        }
+        if (app.settings.prefs.transition != Transition.PAUSE || !player.hasNextMediaItem()) return
+        // The player drops its wake lock while paused; keep the CPU up for the gap.
+        getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "player:gap")
+            .acquire(TRACK_PAUSE_MS + 1_000)
+        resumeJob = scope.launch {
+            delay(TRACK_PAUSE_MS)
+            player.play()
+        }
+    }
+
+    private fun countListening(passedMs: Long) {
+        val id = player.currentMediaItem?.mediaId?.toLongOrNull() ?: return
+        if (id != listenedId) {
+            listenedId = id
+            listenedMs = 0
+            playCounted = false
+        }
+        listenedMs += passedMs
+        val duration = player.duration.takeIf { it != C.TIME_UNSET } ?: 60_000
+        val countNow = !playCounted && listenedMs >= minOf(30_000, duration / 2)
+        if (countNow) playCounted = true
+        app.userData.addListening(id, passedMs, countNow)
+    }
+
     /** Called on the playback thread, before the audio track is created. */
     private fun prepareSystemOutput(format: Format) {
-        if (app.settings.outputMode != OutputMode.SYSTEM_BIT_PERFECT) return
+        if (app.settings.prefs.outputMode != OutputMode.SYSTEM_BIT_PERFECT) return
         // The standard sink hands the system 16-bit PCM, whatever it receives.
         val (ok, message) = systemBitPerfect.apply(
             format.sampleRate, format.channelCount, AudioFormat.ENCODING_PCM_16BIT,
@@ -185,6 +302,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         saveProgress()
+        app.userData.save()
         scope.cancel()
         getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(deviceCallback)
         systemBitPerfect.clear()
@@ -192,5 +310,15 @@ class PlaybackService : MediaSessionService() {
         session = null
         player.release()
         super.onDestroy()
+    }
+
+    private companion object {
+        val HEADPHONES = setOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+        )
     }
 }
