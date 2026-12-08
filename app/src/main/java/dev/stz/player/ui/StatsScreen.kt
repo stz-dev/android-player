@@ -1,5 +1,11 @@
 package dev.stz.player.ui
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -100,28 +106,34 @@ fun StatsScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> Un
     val libraryGenres = remember(all) { shares(all, 6, { it.genre }, { 1 }) }
 
     GlassScreen("Статистика", padding, onBack) {
-        item { GroupTitle("Прослушано") }
         val days = user.days
-        val biggest = days.maxByOrNull { it.value }
-        facts(
-            listOfNotNull(
-                "Всего" to duration(total),
-                "Прослушиваний" to "$plays",
-                "Дней с музыкой" to "${days.size}",
-                if (days.isNotEmpty()) "В среднем за такой день" to duration(days.values.sum() / days.size) else null,
-                biggest?.let { "Самый большой день" to "${LocalDate.ofEpochDay(it.key).format(dayName)} · ${duration(it.value)}" },
-            )
-        )
+        item { Total(total, plays, days.size) }
         if (days.isNotEmpty()) {
             item { GroupTitle("Последние 7 дней") }
             item { Week(days) }
+            val biggest = days.maxBy { it.value }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Tile(duration(days.values.sum() / days.size), "в среднем за день", Modifier.weight(1f))
+                    Tile(
+                        duration(biggest.value),
+                        "рекорд · ${LocalDate.ofEpochDay(biggest.key).format(dayName)}",
+                        Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        if (quality.isNotEmpty()) {
+            item { GroupTitle("Качество прослушанного") }
+            item { Ring(quality) }
         }
 
         if (artists.isNotEmpty()) {
             item { GroupTitle("Топ исполнителей") }
-            item {
-                TopRow(artists.take(3).map { (name, track, ms) -> Top(track, name, duration(ms)) }, artist = true)
-            }
+            item { Podium(artists.take(3).map { (name, track, ms) -> Top(track, name, duration(ms)) }) }
             val half = halfOfTotal(artists.map { it.third })
             item {
                 Text(
@@ -131,7 +143,7 @@ fun StatsScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> Un
                 )
             }
             item { GroupTitle("Топ альбомов") }
-            item { TopRow(albums.map { (track, _) -> Top(track, track.album, track.artist) }, artist = false) }
+            item { TopRow(albums.map { (track, _) -> Top(track, track.album, track.artist) }) }
 
             item { GroupTitle("Топ треков") }
             items(topTracks.size) { index ->
@@ -147,7 +159,6 @@ fun StatsScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> Un
         }
 
         bars("Жанры", genres)
-        bars("Качество прослушанного", quality)
         bars("Форматы", formats)
         bars("Разрядность и частота lossless", resolution)
         bars("По годам выхода", decades)
@@ -236,8 +247,11 @@ private fun Week(days: Map<Long, Long>) {
                             .fillMaxHeight((ms.toFloat() / most).coerceIn(0.04f, 1f))
                             .clip(CircleShape)
                             .background(
-                                if (ms > 0) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                                when {
+                                    ms == 0L -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                                    ms == most -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                }
                             ),
                     )
                 }
@@ -255,39 +269,167 @@ private data class Top(val track: Track, val title: String, val subtitle: String
 
 /** Up to three covers side by side. */
 @Composable
-private fun TopRow(items: List<Top>, artist: Boolean) {
+private fun TopRow(items: List<Top>) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         repeat(3) { index ->
             val item = items.getOrNull(index)
-            Column(
-                Modifier.weight(1f),
-                horizontalAlignment = if (artist) Alignment.CenterHorizontally else Alignment.Start,
-            ) {
+            Column(Modifier.weight(1f)) {
                 if (item != null) {
-                    Artwork(
-                        item.track,
-                        Modifier.fillMaxWidth().aspectRatio(1f),
-                        18.dp,
-                        ART_MEDIUM,
+                    Artwork(item.track, Modifier.fillMaxWidth().aspectRatio(1f), 18.dp, ART_MEDIUM)
+                    Text(
+                        item.title,
+                        Modifier.padding(top = 8.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold,
                     )
-                    val align = if (artist) TextAlign.Center else TextAlign.Start
+                    Text(
+                        item.subtitle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** All the listening time, large, at the top of the page. */
+@Composable
+private fun Total(total: Long, plays: Int, days: Int) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            duration(total),
+            style = MaterialTheme.typography.displayMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            if (total > 0) "прослушиваний: $plays · дней с музыкой: $days" else "здесь появятся цифры, когда вы что-нибудь послушаете",
+            Modifier.padding(top = 4.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun Tile(value: String, label: String, modifier: Modifier) {
+    Column(
+        modifier
+            .clip(blockShape(top = true, bottom = true))
+            .background(blockColor())
+            .padding(16.dp),
+    ) {
+        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+        )
+    }
+}
+
+/** A ring cut into shares, with the part that is lossless written inside. */
+@Composable
+private fun Ring(parts: List<Share>) {
+    // One colour in several strengths: the largest share is the brightest.
+    val primary = MaterialTheme.colorScheme.primary
+    val colors = parts.indices.map { primary.copy(alpha = listOf(1f, 0.66f, 0.44f, 0.28f, 0.16f)[it % 5]) }
+    val lossless = parts.firstOrNull { it.name == qualityName(true, 0) }?.fraction ?: 0f
+    Row(Modifier.segment(0, 1).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(128.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.matchParentSize()) {
+                val width = 18.dp.toPx()
+                val gap = if (parts.size > 1) 2.5f else 0f
+                var start = -90f
+                parts.forEachIndexed { index, part ->
+                    val sweep = part.fraction * 360f
+                    drawArc(
+                        colors[index],
+                        startAngle = start + gap / 2,
+                        sweepAngle = (sweep - gap).coerceAtLeast(0.5f),
+                        useCenter = false,
+                        topLeft = Offset(width / 2, width / 2),
+                        size = Size(size.width - width, size.height - width),
+                        style = Stroke(width),
+                    )
+                    start += sweep
+                }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${(lossless * 100).roundToInt()}%", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("без потерь", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Column(Modifier.weight(1f).padding(start = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            parts.forEachIndexed { index, part ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).background(colors[index], CircleShape))
+                    Column(Modifier.padding(start = 10.dp)) {
+                        Text(part.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${duration(part.value)} · ${(part.fraction * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The three most played artists on steps: the first in the middle and highest. */
+@Composable
+private fun Podium(top: List<Top>) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        for (place in listOf(1, 0, 2)) {
+            val item = top.getOrNull(place)
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (item != null) {
+                    Artwork(item.track, Modifier.size(if (place == 0) 92.dp else 72.dp), 100.dp, ART_MEDIUM, lift = 8.dp)
                     Text(
                         item.title,
                         Modifier.fillMaxWidth().padding(top = 8.dp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        textAlign = align,
+                        textAlign = TextAlign.Center,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
                         item.subtitle,
-                        Modifier.fillMaxWidth(),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = align,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
+                    Box(
+                        Modifier
+                            .padding(top = 8.dp)
+                            .fillMaxWidth()
+                            .height(listOf(72.dp, 52.dp, 38.dp)[place])
+                            .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 6.dp, bottomEnd = 6.dp))
+                            .background(if (place == 0) MaterialTheme.colorScheme.primary else blockColor()),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "${place + 1}",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (place == 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
         }

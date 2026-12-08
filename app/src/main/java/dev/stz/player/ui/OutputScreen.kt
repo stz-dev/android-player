@@ -1,5 +1,6 @@
 package dev.stz.player.ui
 
+import dev.stz.player.playback.PlaybackLog
 import dev.stz.player.playback.Route
 import dev.stz.player.playback.currentRoute
 import androidx.compose.material3.Switch
@@ -101,6 +102,8 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
         appendLine("Режим: ${title(mode)}")
         appendLine("Статус: $status")
         appendLine("Декодер: ${playing.decoder.ifEmpty { "ещё не запускался" }}, больше 16 бит: ${playing.decodedHighRes}")
+        appendLine("--- Журнал переключения")
+        appendLine(PlaybackLog.text())
         appendLine("--- Система")
         appendLine(systemInfo)
         appendLine("--- USB-драйвер")

@@ -1,5 +1,7 @@
 package dev.stz.player.ui
 
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.mutableFloatStateOf
@@ -109,6 +111,10 @@ import kotlin.math.roundToInt
 
 private enum class Panel { NONE, QUEUE, LYRICS }
 
+// The blocks that make room for the words move at the same pace as the words appear.
+private val grow = fadeIn(tween(220, delayMillis = 80)) + expandVertically(tween(300))
+private val shrink = fadeOut(tween(160)) + shrinkVertically(tween(300))
+
 @Composable
 fun NowPlayingScreen(
     model: PlayerViewModel,
@@ -184,18 +190,27 @@ fun NowPlayingScreen(
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     AnimatedContent(
                         panel,
+                        Modifier.fillMaxSize(),
                         transitionSpec = {
+                            // The dimming behind the words must only fade: scaled, its edges show.
+                            val enter = if (initialState == Panel.LYRICS || targetState == Panel.LYRICS) {
+                                fadeIn(tween(320, delayMillis = 60))
+                            } else {
+                                fadeIn(tween(300, delayMillis = 60)) + scaleIn(tween(350), initialScale = 0.94f)
+                            }
                             // No clipping, or the shadow of the cover gets cut off.
-                            ((fadeIn(tween(300, delayMillis = 60)) + scaleIn(tween(350), initialScale = 0.94f)) togetherWith
-                                fadeOut(tween(150))) using SizeTransform(clip = false)
+                            (enter togetherWith fadeOut(tween(220))) using SizeTransform(clip = false)
                         },
                         contentAlignment = Alignment.Center,
                         label = "panel",
                     ) { shown ->
-                        when (shown) {
-                            Panel.NONE -> SwipeableArtwork(model, track, state.isPlaying)
-                            Panel.QUEUE -> QueuePanel(model, state)
-                            Panel.LYRICS -> LyricsPanel(model, track)
+                        // Every panel fills the same space, so nothing slides while they change.
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            when (shown) {
+                                Panel.NONE -> SwipeableArtwork(model, track, state.isPlaying)
+                                Panel.QUEUE -> QueuePanel(model, state)
+                                Panel.LYRICS -> LyricsPanel(model, track)
+                            }
                         }
                     }
                 }
@@ -226,7 +241,7 @@ fun NowPlayingScreen(
                 SongLine(model, state.isPlaying)
 
                 // The queue and the lyrics need the room that these take.
-                AnimatedVisibility(panel == Panel.NONE && prefs.showFormat) {
+                AnimatedVisibility(panel == Panel.NONE && prefs.showFormat, enter = grow, exit = shrink) {
                     Column(
                         Modifier.padding(top = 6.dp).glassPane(22).padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -239,7 +254,7 @@ fun NowPlayingScreen(
                 Spacer(Modifier.height(14.dp))
                 Controls(model, state)
 
-                AnimatedVisibility(panel == Panel.NONE && prefs.showVolume) { VolumeRow(model) }
+                AnimatedVisibility(panel == Panel.NONE && prefs.showVolume, enter = grow, exit = shrink) { VolumeRow(model) }
 
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 10.dp),

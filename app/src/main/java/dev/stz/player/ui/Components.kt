@@ -1,5 +1,12 @@
 package dev.stz.player.ui
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.State
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import dev.stz.player.ArtShape
@@ -223,11 +230,24 @@ fun TrackRow(
         Step.NORMAL -> 52.dp to 10.dp
         Step.LARGE -> 64.dp to 14.dp
     }
+    val press = remember { MutableInteractionSource() }
+    val scale = pickScale(picked, press, small = 0.95f)
+    val ring = if (picked) {
+        Modifier.border(2.5.dp, MaterialTheme.colorScheme.primary, blockShape(index == 0, index == count - 1))
+    } else {
+        Modifier
+    }
     Row(
         Modifier
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
             .segment(index, count)
-            .background(if (picked) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
+            .then(ring)
             .combinedClickable(
+                interactionSource = press,
+                indication = null,
                 onClick = { if (selection.active) selection.toggle(track.id) else onClick() },
                 onLongClick = { selection.toggle(track.id, playlistId) },
             )
@@ -265,16 +285,41 @@ fun TrackCard(model: PlayerViewModel, track: Track, active: Boolean, playlistId:
     val overlay = LocalOverlay.current
     val selection = LocalSelection.current
     val picked = track.id in selection.ids
+    val press = remember { MutableInteractionSource() }
+    val scale = pickScale(picked, press, small = 0.9f)
+    val corner = 22.dp * (LocalPrefs.current.corners / 100f)
     Column(
         Modifier
             .padding(6.dp)
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
             .combinedClickable(
+                interactionSource = press,
+                indication = null,
                 onClick = { if (selection.active) selection.toggle(track.id) else onClick() },
                 onLongClick = { selection.toggle(track.id, playlistId) },
             ),
     ) {
         Box {
-            SongArtwork(track, Modifier.fillMaxWidth().aspectRatio(1f), 22.dp * (LocalPrefs.current.corners / 100f), ART_MEDIUM, lift = 10.dp)
+            SongArtwork(track, Modifier.fillMaxWidth().aspectRatio(1f), corner, ART_MEDIUM, lift = 10.dp)
+            if (picked) {
+                // The ring follows whatever outline the covers have.
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .border(3.dp, MaterialTheme.colorScheme.primary, coverShape(LocalPrefs.current.listShape, corner))
+                )
+                PickMark(
+                    true,
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(28.dp)
+                        .background(MaterialTheme.colorScheme.onPrimary, CircleShape),
+                )
+            }
             val badge = qualityBadge(model, track)
             if (badge.isNotEmpty()) {
                 Text(
@@ -310,7 +355,8 @@ fun TrackCard(model: PlayerViewModel, track: Track, active: Boolean, playlistId:
                 )
             }
             if (selection.active) {
-                PickMark(picked, Modifier.size(28.dp).padding(2.dp))
+                // Keeps the title from shifting while the mark is on the cover.
+                Spacer(Modifier.size(28.dp))
             } else {
                 Icon(
                     Icons.Rounded.MoreVert,
@@ -324,6 +370,21 @@ fun TrackCard(model: PlayerViewModel, track: Track, active: Boolean, playlistId:
             }
         }
     }
+}
+
+/** How big a song is drawn: a little smaller under the finger, smaller still when picked. */
+@Composable
+private fun pickScale(picked: Boolean, press: MutableInteractionSource, small: Float): State<Float> {
+    val pressed by press.collectIsPressedAsState()
+    return animateFloatAsState(
+        when {
+            picked -> small
+            pressed -> (1 + small) / 2
+            else -> 1f
+        },
+        spring(dampingRatio = 0.6f, stiffness = 500f),
+        label = "pick",
+    )
 }
 
 @Composable

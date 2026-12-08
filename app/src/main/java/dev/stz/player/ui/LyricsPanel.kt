@@ -1,5 +1,6 @@
 package dev.stz.player.ui
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -77,7 +78,12 @@ fun LyricsPanel(model: PlayerViewModel, track: Track?) {
         Size.LARGE -> 32.sp
     }
     val align = if (prefs.lyricsCentered) TextAlign.Center else TextAlign.Start
-    val lyrics = shown?.lyrics
+    // "Searching" appears only when it really takes a while, not as a flash on every opening.
+    val slow by produceState(false, track?.id) {
+        value = false
+        delay(500)
+        value = true
+    }
     // Darker over a light screen, so that white words stay readable.
     val dim = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) 0.5f else 0.64f
     Box(
@@ -101,31 +107,34 @@ fun LyricsPanel(model: PlayerViewModel, track: Track?) {
             .background(Color.Black.copy(alpha = dim)),
     ) {
         CompositionLocalProvider(LocalContentColor provides Color.White) {
-            when {
-                lyrics == null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        shown?.note ?: "Ищу текст…",
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
-                lyrics.synced -> SyncedLyrics(model, lyrics.lines, size, align, Modifier.fillMaxSize())
-                else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 72.dp)) {
-                    Text(
-                        lyrics.plain.orEmpty(),
-                        Modifier.fillMaxWidth(),
-                        fontSize = size * 0.75f,
-                        lineHeight = size * 1.15f,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = align,
-                    )
-                    Text(
-                        listOf("Без отметок времени", shown?.note.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · "),
-                        Modifier.fillMaxWidth().padding(top = 20.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.7f),
-                        textAlign = align,
-                    )
+            Crossfade(shown, Modifier.fillMaxSize(), tween(260), label = "words") { current ->
+                val lyrics = current?.lyrics
+                when {
+                    lyrics == null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            current?.note ?: if (slow) "Ищу текст…" else "",
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                    lyrics.synced -> SyncedLyrics(model, lyrics.lines, size, align, Modifier.fillMaxSize())
+                    else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 72.dp)) {
+                        Text(
+                            lyrics.plain.orEmpty(),
+                            Modifier.fillMaxWidth(),
+                            fontSize = size * 0.75f,
+                            lineHeight = size * 1.15f,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = align,
+                        )
+                        Text(
+                            listOf("Без отметок времени", current?.note.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · "),
+                            Modifier.fillMaxWidth().padding(top = 20.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.7f),
+                            textAlign = align,
+                        )
+                    }
                 }
             }
         }
@@ -164,11 +173,20 @@ private fun SyncedLyrics(
         }
     }
 
+    // The height the list was last placed for; 0 before the first placing.
+    val placed = remember(lines) { IntArray(1) }
     BoxWithConstraints(modifier) {
         val height = constraints.maxHeight
         LaunchedEffect(active, following, height) {
             if (!following) return@LaunchedEffect
             val target = active.coerceAtLeast(0)
+            // On opening, and while the panel is still growing, go there at once: gliding from
+            // the top, restarted on every frame, is what looked like jumping.
+            if (placed[0] != height) {
+                placed[0] = height
+                list.scrollToItem(target)
+                return@LaunchedEffect
+            }
             val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
             if (item != null) {
                 // The list starts a third of the height below the top, so offset 0 is the right place.

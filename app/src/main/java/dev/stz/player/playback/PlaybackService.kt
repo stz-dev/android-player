@@ -216,6 +216,8 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
+        player.addAnalyticsListener(Journal())
+
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 resumeJob?.cancel()
@@ -391,7 +393,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     /** Fades out, changes the place in the music, fades back in: no click at the cut. */
-    private fun smoothJump(jump: () -> Unit) {
+    private fun smoothJump(command: String, jump: () -> Unit) {
+        PlaybackLog.add("команда: $command")
         settle()
         if (!player.isPlaying || directPath()) {
             player.volume = 1f
@@ -411,6 +414,50 @@ class PlaybackService : MediaSessionService() {
             }
             ramp(1f, SKIP_IN_MS)
         }
+    }
+
+    private inner class Journal : AnalyticsListener {
+        override fun onMediaItemTransition(eventTime: AnalyticsListener.EventTime, mediaItem: MediaItem?, reason: Int) =
+            PlaybackLog.add("трек ${mediaItem?.mediaId} причина $reason")
+
+        override fun onPositionDiscontinuity(
+            eventTime: AnalyticsListener.EventTime,
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) = PlaybackLog.add(
+            "скачок ${oldPosition.mediaItemIndex}:${oldPosition.positionMs} -> " +
+                "${newPosition.mediaItemIndex}:${newPosition.positionMs} причина $reason"
+        )
+
+        override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) =
+            PlaybackLog.add("состояние $state")
+
+        override fun onIsPlayingChanged(eventTime: AnalyticsListener.EventTime, isPlaying: Boolean) =
+            PlaybackLog.add("играет $isPlaying")
+
+        override fun onAudioTrackInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            audioTrackConfig: AudioSink.AudioTrackConfig,
+        ) = PlaybackLog.add("выход открыт ${audioTrackConfig.sampleRate} Гц")
+
+        override fun onAudioTrackReleased(
+            eventTime: AnalyticsListener.EventTime,
+            audioTrackConfig: AudioSink.AudioTrackConfig,
+        ) = PlaybackLog.add("выход закрыт")
+
+        override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) =
+            PlaybackLog.add("звук пошёл")
+
+        override fun onAudioUnderrun(
+            eventTime: AnalyticsListener.EventTime,
+            bufferSize: Int,
+            bufferSizeMs: Long,
+            elapsedSinceLastFeedMs: Long,
+        ) = PlaybackLog.add("опустел буфер, $elapsedSinceLastFeedMs мс без данных")
+
+        override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) =
+            PlaybackLog.add("ошибка вывода: ${audioSinkError.message}")
     }
 
     /** What the notification, headset buttons and the app talk to. */
@@ -455,15 +502,15 @@ class PlaybackService : MediaSessionService() {
             if (playWhenReady) play() else pause()
         }
 
-        override fun seekTo(positionMs: Long) = smoothJump { super.seekTo(positionMs) }
+        override fun seekTo(positionMs: Long) = smoothJump("перемотка") { super.seekTo(positionMs) }
         override fun seekTo(mediaItemIndex: Int, positionMs: Long) =
-            smoothJump { super.seekTo(mediaItemIndex, positionMs) }
-        override fun seekToNext() = smoothJump { super.seekToNext() }
-        override fun seekToPrevious() = smoothJump { super.seekToPrevious() }
-        override fun seekToNextMediaItem() = smoothJump { super.seekToNextMediaItem() }
-        override fun seekToPreviousMediaItem() = smoothJump { super.seekToPreviousMediaItem() }
+            smoothJump("трек из очереди") { super.seekTo(mediaItemIndex, positionMs) }
+        override fun seekToNext() = smoothJump("вперёд") { super.seekToNext() }
+        override fun seekToPrevious() = smoothJump("назад") { super.seekToPrevious() }
+        override fun seekToNextMediaItem() = smoothJump("следующий") { super.seekToNextMediaItem() }
+        override fun seekToPreviousMediaItem() = smoothJump("предыдущий") { super.seekToPreviousMediaItem() }
         override fun setMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long) =
-            smoothJump { super.setMediaItems(mediaItems, startIndex, startPositionMs) }
+            smoothJump("новый список") { super.setMediaItems(mediaItems, startIndex, startPositionMs) }
     }
 
     private fun onTrackEnded() {
@@ -512,6 +559,7 @@ class PlaybackService : MediaSessionService() {
     /** Rebuilds the audio output so a mode or device change applies to the current track. */
     private fun restartOutput() {
         if (player.playbackState == Player.STATE_IDLE || player.mediaItemCount == 0) return
+        PlaybackLog.add("перезапуск вывода")
         val position = player.currentPosition
         player.stop()
         player.seekTo(position)
