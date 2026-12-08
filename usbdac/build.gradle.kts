@@ -8,7 +8,7 @@ android {
         version = release(37) { minorApiLevel = 1 }
     }
     // The NDK that CI already has, rather than downloading another one.
-    System.getenv("ANDROID_NDK_LATEST_HOME")?.let { ndkPath = it }
+    System.getenv("ANDROID_NDK_LATEST_HOME")?.let { ndkVersion = File(it).name }
 
     defaultConfig {
         minSdk = 31
