@@ -1,22 +1,24 @@
 # Lucen
 
 Музыкальный плеер для Android: все песни телефона, Material 3 с матовым стеклом,
-вывод на USB ЦАП.
+прямой вывод на USB ЦАП.
 
-## Режимы вывода
+## Звук
 
-| Режим | Что делает | Ограничения |
-|---|---|---|
-| Обычный | через микшер Android | возможен ресемплинг |
-| Системный bit-perfect | `AudioMixerAttributes` (Android 14+) | только 16 бит; зависит от прошивки |
-| USB-драйвер | [libusbdac](https://github.com/ostrichbat2k/libusbdac) v0.3.0 | экспериментально |
+| Куда | Как |
+|---|---|
+| USB ЦАП | свой драйвер (модуль `usbaudio`, libusb): в обход Android, с родной частотой файла и всеми битами; громкость регулятором ЦАПа, если он работает (bit-perfect), иначе цифровая с дизером |
+| Телефон и Bluetooth | через Android: FLAC декодирует FFmpeg в float с родной частотой (24 бита не урезаются), MP3 — декодер телефона |
+
+Кодек Bluetooth выбирает Android; плеер только показывает его.
 
 ## Сборка
 
 APK собирает GitHub Actions при каждом пуше в `main` и кладёт его в Releases.
 Подпись берётся из секрета `DEBUG_KEYSTORE_BASE64`.
 
-## Лицензия
+## Лицензии
 
-libusbdac распространяется под GPL-3.0-or-later. Если раздавать плеер другим людям,
-его исходники тоже нужно открыть под GPL.
+Драйвер в `usbaudio` следует протоколу из [tsrossa](https://github.com/yukaatsu/tsrossa)
+(Apache-2.0) и собирается с [libusb](https://github.com/libusb/libusb) (LGPL-2.1).
+Подробности в `usbaudio/README.md`.

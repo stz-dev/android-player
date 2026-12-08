@@ -91,6 +91,17 @@ import dev.chrisbanes.haze.rememberHazeState
 class MainActivity : ComponentActivity() {
     private val model: PlayerViewModel by viewModels()
 
+    // Opened by plugging in a DAC: the access given in that dialog is news to the driver.
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        model.app.usb.scan()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        model.app.usb.scan()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lifecycleScope.launch {

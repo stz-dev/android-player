@@ -73,8 +73,7 @@ dependencies {
     implementation("dev.chrisbanes.haze:haze:1.7.3")
     implementation("androidx.palette:palette:1.0.0")
     testImplementation("junit:junit:4.13.2")
-    implementation(project(":usbdac"))
-    implementation("com.jakewharton.timber:timber:5.0.1")
+    implementation(project(":usbaudio"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")

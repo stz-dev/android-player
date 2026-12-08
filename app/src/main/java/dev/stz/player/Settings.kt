@@ -4,10 +4,6 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import dev.stz.usbdac.UsbDacPreferences
-import java.util.concurrent.CopyOnWriteArraySet
-
-enum class OutputMode { STANDARD, SYSTEM_BIT_PERFECT, USB_DRIVER }
 
 enum class ThemeMode(val label: String) { SYSTEM("Как в системе"), DARK("Тёмная"), LIGHT("Светлая") }
 
@@ -37,12 +33,16 @@ enum class ArtShape(val label: String) {
 
 enum class SeekStyle(val label: String) { WAVE("Волна"), LINE("Прямая") }
 
-enum class Transition(val label: String) { GAPLESS("Без пауз"), PAUSE("Пауза 2 с"), FADE("Затухание") }
+enum class Transition(val label: String) { GAPLESS("Без пауз"), PAUSE("Пауза 2 с") }
+
+/** The DAC volume ceiling that a new install starts with, in percent of Android's scale. */
+const val DEFAULT_MAX_VOLUME_PERCENT = 40
 
 enum class SortOrder(val label: String) { LATEST("Новые"), TITLE("Название"), ARTIST("Исполнитель"), DURATION("Длина") }
 
 data class Prefs(
-    val outputMode: OutputMode = OutputMode.STANDARD,
+    /** Play on a USB DAC through Lucen's own driver, past Android's mixer. */
+    val usbDirect: Boolean = true,
     val theme: ThemeMode = ThemeMode.DARK,
     val accent: Accent = Accent.ARTWORK,
     val blur: Int = 28,
@@ -52,15 +52,9 @@ data class Prefs(
     val resumeOnConnect: Boolean = false,
     val restorePosition: Boolean = true,
     val transition: Transition = Transition.GAPLESS,
-    val maxVolumePercent: Int = UsbDacPreferences.DEFAULT_MAX_VOLUME_PERCENT,
+    val maxVolumePercent: Int = DEFAULT_MAX_VOLUME_PERCENT,
     val grid: Boolean = true,
     val sort: SortOrder = SortOrder.LATEST,
-    val hiRes: Boolean = false,
-    /** The player's own sample rate conversion, chosen for each kind of output. */
-    val resamplePhone: Boolean = false,
-    val resampleBluetooth: Boolean = false,
-    val resampleUsb: Boolean = false,
-    val fadeOnPause: Boolean = false,
     val onlineLyrics: Boolean = true,
     val customHue: Int = 200,
     val amoled: Boolean = false,
@@ -78,19 +72,9 @@ data class Prefs(
     val lyricsCentered: Boolean = false,
 )
 
-/** App settings; also the settings contract of the USB driver. */
-class Settings(context: Context) : UsbDacPreferences {
+/** App settings. */
+class Settings(context: Context) {
     private val store = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    private val listeners = CopyOnWriteArraySet<UsbDacPreferences.Listener>()
-
-    init {
-        if (!store.getBoolean("outputResetAfterBuild6", false)) {
-            store.edit()
-                .putInt("outputMode", OutputMode.STANDARD.ordinal)
-                .putBoolean("outputResetAfterBuild6", true)
-                .apply()
-        }
-    }
 
     private val _flow = MutableStateFlow(load())
     val flow: StateFlow<Prefs> = _flow.asStateFlow()
@@ -102,7 +86,7 @@ class Settings(context: Context) : UsbDacPreferences {
     private fun load(): Prefs {
         val d = Prefs()
         return Prefs(
-            outputMode = stored("outputMode", d.outputMode),
+            usbDirect = store.getBoolean("usbDirect", d.usbDirect),
             theme = stored("theme", d.theme),
             accent = stored("accent", d.accent),
             blur = store.getInt("blur", d.blur),
@@ -115,11 +99,6 @@ class Settings(context: Context) : UsbDacPreferences {
             maxVolumePercent = store.getInt("maxVolumePercent", d.maxVolumePercent),
             grid = store.getBoolean("grid", d.grid),
             sort = stored("sort", d.sort),
-            hiRes = store.getBoolean("hiRes", d.hiRes),
-            resamplePhone = store.getBoolean("resamplePhone", d.resamplePhone),
-            resampleBluetooth = store.getBoolean("resampleBluetooth", d.resampleBluetooth),
-            resampleUsb = store.getBoolean("resampleUsb", d.resampleUsb),
-            fadeOnPause = store.getBoolean("fadeOnPause", d.fadeOnPause),
             onlineLyrics = store.getBoolean("onlineLyrics", d.onlineLyrics),
             customHue = store.getInt("customHue", d.customHue),
             amoled = store.getBoolean("amoled", d.amoled),
@@ -143,7 +122,7 @@ class Settings(context: Context) : UsbDacPreferences {
         val new = old.change()
         if (new == old) return
         store.edit()
-            .putInt("outputMode", new.outputMode.ordinal)
+            .putBoolean("usbDirect", new.usbDirect)
             .putInt("theme", new.theme.ordinal)
             .putInt("accent", new.accent.ordinal)
             .putInt("blur", new.blur)
@@ -156,11 +135,6 @@ class Settings(context: Context) : UsbDacPreferences {
             .putInt("maxVolumePercent", new.maxVolumePercent)
             .putBoolean("grid", new.grid)
             .putInt("sort", new.sort.ordinal)
-            .putBoolean("hiRes", new.hiRes)
-            .putBoolean("resamplePhone", new.resamplePhone)
-            .putBoolean("resampleBluetooth", new.resampleBluetooth)
-            .putBoolean("resampleUsb", new.resampleUsb)
-            .putBoolean("fadeOnPause", new.fadeOnPause)
             .putBoolean("onlineLyrics", new.onlineLyrics)
             .putInt("customHue", new.customHue)
             .putBoolean("amoled", new.amoled)
@@ -178,15 +152,6 @@ class Settings(context: Context) : UsbDacPreferences {
             .putBoolean("lyricsCentered", new.lyricsCentered)
             .apply()
         _flow.value = new
-        if (new.outputMode != old.outputMode) {
-            listeners.forEach {
-                it.onUsbEnabledChanged()
-                it.onBitPerfectModeChanged()
-            }
-        }
-        if (new.maxVolumePercent != old.maxVolumePercent) {
-            listeners.forEach { it.onMaxVolumePercentChanged() }
-        }
     }
 
     var lastTrackId: Long
@@ -196,26 +161,4 @@ class Settings(context: Context) : UsbDacPreferences {
     var lastPositionMs: Long
         get() = store.getLong("lastPositionMs", 0)
         set(value) = store.edit().putLong("lastPositionMs", value).apply()
-
-    override val enabled: Boolean get() = prefs.outputMode == OutputMode.USB_DRIVER
-    override val bitPerfectMode: Boolean get() = prefs.outputMode == OutputMode.USB_DRIVER
-    override var volumeDb: Int?
-        get() = if (store.contains("volumeDb")) store.getInt("volumeDb", 0) else null
-        set(value) {
-            val edit = store.edit()
-            if (value == null) edit.remove("volumeDb") else edit.putInt("volumeDb", value)
-            edit.apply()
-        }
-    override val abxTestMode: Boolean = false
-    override val volumeStepPercent: Int = 4
-    override val maxVolumePercent: Int get() = prefs.maxVolumePercent.coerceIn(1, 100)
-    override val manualReleaseControl: Boolean = false
-
-    override fun registerListener(listener: UsbDacPreferences.Listener) {
-        listeners.add(listener)
-    }
-
-    override fun unregisterListener(listener: UsbDacPreferences.Listener) {
-        listeners.remove(listener)
-    }
 }

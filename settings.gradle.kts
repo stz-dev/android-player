@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "android-player"
-include(":app", ":usbdac")
+include(":app", ":usbaudio")

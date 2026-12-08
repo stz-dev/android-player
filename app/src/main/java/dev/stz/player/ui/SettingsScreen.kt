@@ -60,7 +60,7 @@ fun SettingsScreen(model: PlayerViewModel, padding: PaddingValues, onOpen: (SubP
 
     GlassScreen("Настройки", padding) {
         group(
-            { link(SubPage.OUTPUT, Icons.Rounded.GraphicEq, "Звук и ЦАП", title(prefs.outputMode)) },
+            { link(SubPage.OUTPUT, Icons.Rounded.GraphicEq, "Звук и ЦАП", outputSummary(model)) },
             { link(SubPage.PLAYBACK, Icons.Rounded.PlayCircle, "Воспроизведение", "Наушники, переходы, продолжение") },
         )
         item { Column(Modifier.padding(top = 14.dp)) {} }
@@ -193,18 +193,13 @@ fun PlaybackScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () ->
             {
                 SwitchRow(
                     "Играть при подключении",
-                    "Пока плеер не выгружен из памяти; не в режиме USB-драйвера",
+                    "Пока плеер не выгружен из памяти; кроме USB ЦАПа при прямом выводе",
                     prefs.resumeOnConnect,
                 ) { settings.update { copy(resumeOnConnect = it) } }
             },
         )
         item { GroupTitle("Треки") }
         group(
-            {
-                SwitchRow("Затухание на паузе", "Плавно стихает и плавно возвращается", prefs.fadeOnPause) {
-                    settings.update { copy(fadeOnPause = it) }
-                }
-            },
             {
                 SwitchRow("Продолжать с места остановки", null, prefs.restorePosition) {
                     settings.update { copy(restorePosition = it) }
@@ -213,13 +208,6 @@ fun PlaybackScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () ->
             {
                 Choice("Переход между треками", Transition.entries, prefs.transition, { it.label }) {
                     settings.update { copy(transition = it) }
-                }
-                if (prefs.transition == Transition.FADE) {
-                    Text(
-                        "Затухание не действует, когда звук идёт напрямую на ЦАП",
-                        Modifier.padding(horizontal = 18.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
                 }
             },
         )

@@ -1,45 +1,46 @@
 package dev.stz.player.playback
 
-import java.nio.ByteBuffer
-import android.media.AudioTrack
-import androidx.media3.common.ForwardingPlayer
-import dev.stz.usbdac.UsbAudioManager
-import androidx.media3.session.DefaultMediaNotificationProvider
-import dev.stz.player.R
 import android.app.PendingIntent
 import android.content.Context
+import android.content.BroadcastReceiver
 import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
+import android.database.ContentObserver
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
-import android.media.AudioFormat
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings as SystemSettings
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
+import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import dev.stz.player.OutputMode
-import android.os.Handler
-import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
-import androidx.media3.decoder.ffmpeg.FfmpegLibrary
-import androidx.media3.exoplayer.Renderer
-import androidx.media3.exoplayer.audio.AudioRendererEventListener
-import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import dev.stz.player.PlayerApp
+import dev.stz.player.R
 import dev.stz.player.Transition
 import dev.stz.player.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -53,31 +54,25 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import dev.stz.usbdac.streaming.RoutingAudioSink
 
-private const val FADE_MS = 2_000f
 private const val TRACK_PAUSE_MS = 2_000L
 
-// Short enough to feel instant, long enough that a cut in the wave is not heard as a click.
-private const val SKIP_OUT_MS = 60L
-private const val SKIP_IN_MS = 120L
-private const val PAUSE_FADE_MS = 350L
-private const val RAMP_STEP_MS = 10L
-
+/**
+ * Two ways out:
+ *  - a USB DAC gets the samples from Lucen's own driver, past Android's mixer, at the file's
+ *    rate and with all its bits;
+ *  - the phone and Bluetooth get them from Android, FLAC decoded by FFmpeg as float at the
+ *    file's rate, so 24-bit files keep their 24 bits.
+ * The phone's own decoders (MP3) are never asked for float: build 6 did, and the sound came out
+ * sped up and very loud.
+ */
 class PlaybackService : MediaSessionService() {
     private val app get() = application as PlayerApp
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var player: ExoPlayer
-    private lateinit var systemBitPerfect: SystemBitPerfect
     private var session: MediaSession? = null
     private var resumeJob: Job? = null
     private var tickJob: Job? = null
-    private var rampJob: Job? = null
-    // A skip that waits for the fade out to finish.
-    private var pendingJump: (() -> Unit)? = null
-    // A pause that waits for the same.
-    private var pausing = false
-    private var resampleRate = 0
     private val audioManager by lazy { getSystemService(AudioManager::class.java) }
 
     // Statistics for the item that is playing now.
@@ -90,14 +85,13 @@ class PlaybackService : MediaSessionService() {
         private var primed = false
 
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+            app.usb.scan()
             if (!primed) {
                 primed = true
                 return
             }
-            onDevicesChanged()
-            val prefs = app.settings.prefs
-            // The USB driver removes and returns the device itself, which is not a plug-in.
-            if (prefs.resumeOnConnect && prefs.outputMode != OutputMode.USB_DRIVER &&
+            // A DAC that the driver gives back to Android is no plug-in.
+            if (app.settings.prefs.resumeOnConnect && app.usb.state.value.device == null &&
                 added.any { it.isSink && it.type in HEADPHONES } && player.mediaItemCount > 0
             ) {
                 player.prepare()
@@ -105,43 +99,26 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = onDevicesChanged()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = app.usb.scan()
     }
 
-    private fun onDevicesChanged() {
-        // The driver takes the DAC away from Android and gives it back itself; that is no new
-        // device, and rebuilding the output for it only broke into the music.
-        if (app.settings.prefs.outputMode == OutputMode.USB_DRIVER) {
-            PlaybackLog.add("устройства изменились: выход не трогаю, ЦАП у драйвера")
-            return
-        }
-        val rate = targetRate()
-        if (app.settings.prefs.outputMode == OutputMode.SYSTEM_BIT_PERFECT || rate != resampleRate) restartOutput("устройства")
-        resampleRate = rate
+    // Volume keys and the slider change Android's music volume; under the driver it is the DAC's.
+    private val volumeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) = applyDacVolume()
     }
 
-    /** The rate to convert to, or 0 to leave the samples as they are. */
-    private fun targetRate(): Int {
-        val prefs = app.settings.prefs
-        val route = currentRoute(audioManager)
-        val wanted = when (route) {
-            Route.PHONE -> prefs.resamplePhone
-            Route.BLUETOOTH -> prefs.resampleBluetooth
-            Route.USB -> prefs.resampleUsb && prefs.outputMode == OutputMode.STANDARD
-        }
-        return if (wanted) AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC) else 0
+    // Android announces a volume change at once; the settings write above comes later.
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = applyDacVolume()
     }
 
-    /** Whether the samples go to the DAC untouched, so that the volume must not be moved. */
-    private fun directPath(): Boolean = when (app.settings.prefs.outputMode) {
-        OutputMode.STANDARD -> false
-        OutputMode.SYSTEM_BIT_PERFECT -> currentRoute(audioManager) == Route.USB
-        OutputMode.USB_DRIVER -> app.usb.playbackRoute.value is UsbAudioManager.PlaybackRoute.Direct
+    private fun applyDacVolume() {
+        val hardware = app.usb.applyVolume() ?: return
+        OutputStatus.flow.update { status -> status.copy(usb = status.usb?.copy(hardwareVolume = hardware)) }
     }
 
     override fun onCreate() {
         super.onCreate()
-        systemBitPerfect = SystemBitPerfect(this)
 
         // The logo in the status bar and in Samsung's now-playing chip.
         setMediaNotificationProvider(
@@ -149,12 +126,12 @@ class PlaybackService : MediaSessionService() {
         )
 
         val renderers = object : DefaultRenderersFactory(this) {
-            // The phone's own decoders: never asked for float.
+            // For the phone's own decoders: never float.
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioOutputPlaybackParameters: Boolean,
-            ): AudioSink = DecoderChoice(outputChain(context, float = false)) { false }
+            ): AudioSink = Logged(sink(context, float = false), float = false)
 
             override fun buildAudioRenderers(
                 context: Context,
@@ -168,18 +145,7 @@ class PlaybackService : MediaSessionService() {
             ) {
                 // First in the list, so FLAC goes to FFmpeg; it takes no other format.
                 if (FfmpegLibrary.isAvailable()) {
-                    val wanted = {
-                        val prefs = app.settings.prefs
-                        prefs.hiRes && prefs.outputMode != OutputMode.SYSTEM_BIT_PERFECT
-                    }
-                    val sink = object : DecoderChoice(outputChain(context, float = true), wanted) {
-                        // Refusing everything here sends FLAC to the phone's decoder.
-                        override fun supportsFormat(format: Format) = wanted() && super.supportsFormat(format)
-
-                        override fun getFormatSupport(format: Format) =
-                            if (wanted()) super.getFormatSupport(format) else AudioSink.SINK_FORMAT_UNSUPPORTED
-                    }
-                    out.add(FfmpegAudioRenderer(eventHandler, eventListener, sink))
+                    out.add(FfmpegAudioRenderer(eventHandler, eventListener, Logged(sink(context, float = true), float = true)))
                 }
                 super.buildAudioRenderers(
                     context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
@@ -217,7 +183,7 @@ class PlaybackService : MediaSessionService() {
             ) {
                 OutputStatus.flow.update {
                     it.copy(
-                        sourceBits = bitsOf(format.pcmEncoding),
+                        fileBits = bitsOf(format.pcmEncoding),
                         sampleRateHz = format.sampleRate.takeIf { rate -> rate > 0 },
                     )
                 }
@@ -229,9 +195,11 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 resumeJob?.cancel()
-                // Hand the DAC back at once when another app takes audio focus.
-                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
-                    app.usb.releaseClaim(delayMs = 0)
+                // Another app takes over: it gets the DAC back. The output is rebuilt on the
+                // next play, so nothing waits in a DAC that is gone.
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS && app.usb.state.value.dac != null) {
+                    player.stop()
+                    app.usb.release("другое приложение взяло звук")
                 }
                 if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) onTrackEnded()
             }
@@ -247,7 +215,7 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
-        session = MediaSession.Builder(this, SmoothPlayer(player))
+        session = MediaSession.Builder(this, player)
             .setSessionActivity(
                 PendingIntent.getActivity(
                     this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
@@ -264,21 +232,37 @@ class PlaybackService : MediaSessionService() {
             })
             .build()
 
-        resampleRate = targetRate()
         audioManager.registerAudioDeviceCallback(deviceCallback, null)
+        contentResolver.registerContentObserver(SystemSettings.System.CONTENT_URI, true, volumeObserver)
+        ContextCompat.registerReceiver(
+            this, volumeReceiver, IntentFilter("android.media.VOLUME_CHANGED_ACTION"), ContextCompat.RECEIVER_EXPORTED,
+        )
 
         scope.launch {
-            // The decoder chooses its sample format when it starts, so restart it on either change.
-            app.settings.flow.map {
-                listOf(it.outputMode, it.hiRes, it.resamplePhone, it.resampleBluetooth, it.resampleUsb)
-            }.distinctUntilChanged().drop(1).collect {
-                resampleRate = targetRate()
-                if (app.settings.prefs.outputMode != OutputMode.SYSTEM_BIT_PERFECT) {
-                    systemBitPerfect.clear()
-                    OutputStatus.flow.update { it.copy(systemMessage = "", systemBitPerfect = false) }
+            // A DAC that becomes usable or stops being usable changes where the music goes.
+            var hadDevice = app.usb.state.value.device != null
+            app.usb.state.map { Triple(it.device != null, app.usb.usable(), it.dac != null) }
+                .distinctUntilChanged()
+                .collect { (device, usable, _) ->
+                    if (hadDevice && !device && app.settings.prefs.pauseOnUnplug && player.isPlaying) {
+                        PlaybackLog.add("ЦАП вынут: пауза")
+                        player.pause()
+                    }
+                    hadDevice = device
+                    if (usable != lastUsable) {
+                        lastUsable = usable
+                        restartOutput(if (usable) "ЦАП доступен" else "ЦАП недоступен")
+                    }
+                    applyDacVolume()
                 }
-                restartOutput("настройки")
+        }
+        scope.launch {
+            app.settings.flow.map { it.usbDirect }.distinctUntilChanged().drop(1).collect { on ->
+                if (on) app.usb.scan() else app.usb.release("прямой вывод выключен")
             }
+        }
+        scope.launch {
+            app.settings.flow.map { it.maxVolumePercent }.distinctUntilChanged().drop(1).collect { applyDacVolume() }
         }
         scope.launch {
             app.settings.flow.map { it.pauseOnUnplug }.distinctUntilChanged().collect {
@@ -287,47 +271,27 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    /** The USB driver when it is switched on and able, otherwise Android's own output. */
-    private fun outputChain(context: Context, float: Boolean): AudioSink {
-        val android = DefaultAudioSink.Builder(context)
+    private var lastUsable = false
+
+    /** Android's output for this decoder, or the USB driver when a DAC is there. */
+    private fun sink(context: Context, float: Boolean): AudioSink {
+        val android = AudioTrackAudioOutputProvider.Builder(context).build()
+        return DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(float)
-            .setAudioProcessors(arrayOf(ResamplingProcessor(::targetRate)))
+            // Converts the rate only when the DAC cannot take the file's. This runs before the
+            // output is chosen, so the DAC is claimed here already.
+            .setAudioProcessors(
+                arrayOf(ResamplingProcessor { rate -> if (app.usb.usable()) app.usb.acquire()?.fitRate(rate) ?: rate else rate })
+            )
+            .setAudioOutputProvider(UsbAudioOutputProvider(app.usb, android))
             .build()
-        val standard = object : ForwardingAudioSink(android) {
-            override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
-                prepareSystemOutput(audioSinkConfig.format)
-                super.configure(audioSinkConfig)
-            }
-        }
-        return RoutingAudioSink(app.usb, standard)
     }
 
-    /**
-     * Decides whether a decoder is asked for float samples (needed for 24-bit).
-     * The phone's decoders never are: build 6 asked, and the sound came out sped up and very
-     * loud, most likely 16-bit data labelled as float (not confirmed on the device). FFmpeg
-     * writes the samples itself, so it may be asked, but only when the user switches it on.
-     */
-    private open inner class DecoderChoice(
-        sink: AudioSink,
-        private val allowFloat: () -> Boolean,
-    ) : ForwardingAudioSink(sink) {
-        private val probe = FeedProbe()
-
-        override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
-            probe.offer(buffer, presentationTimeUs)
-            return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount).also(probe::taken)
-        }
-
+    /** Writes what happens at the output into the playback log. */
+    private inner class Logged(sink: AudioSink, private val float: Boolean) : ForwardingAudioSink(sink) {
         override fun flush() {
             PlaybackLog.add("выход: очистка")
-            probe.restart()
             super.flush()
-        }
-
-        override fun reset() {
-            probe.restart()
-            super.reset()
         }
 
         override fun play() {
@@ -340,33 +304,15 @@ class PlaybackService : MediaSessionService() {
             super.pause()
         }
 
-        override fun handleDiscontinuity() {
-            PlaybackLog.add("выход: разрыв во времени")
-            super.handleDiscontinuity()
-        }
-
-        override fun setVolume(volume: Float) {
-            // Only the ends of a ramp, or the log would be all volume steps.
-            if (volume == 0f || volume == 1f) PlaybackLog.add("громкость плеера ${volume.toInt()}")
-            super.setVolume(volume)
-        }
-
         override fun getFormatSupport(format: Format): Int {
-            if (format.pcmEncoding != C.ENCODING_PCM_FLOAT) return super.getFormatSupport(format)
-            if (!allowFloat()) return AudioSink.SINK_FORMAT_SUPPORTED_WITH_TRANSCODING
-            // A running DAC answers for itself: one that cannot take float gets 16-bit.
-            if (app.settings.prefs.outputMode == OutputMode.USB_DRIVER) {
-                app.usb.resolveActiveSink(trigger = false)?.let { return it.getFormatSupport(format) }
-            }
+            // The phone's decoders must hear that float would have to be converted.
+            if (!float && format.pcmEncoding == C.ENCODING_PCM_FLOAT) return AudioSink.SINK_FORMAT_SUPPORTED_WITH_TRANSCODING
             return super.getFormatSupport(format)
         }
 
         override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
-            val encoding = audioSinkConfig.format.pcmEncoding
-            OutputStatus.flow.update {
-                it.copy(decodedHighRes = encoding != C.ENCODING_PCM_16BIT && encoding != Format.NO_VALUE)
-            }
-            PlaybackLog.add("выход: настройка ${audioSinkConfig.format.sampleRate} Гц")
+            val format = audioSinkConfig.format
+            PlaybackLog.add("выход: ${format.sampleRate} Гц, ${sourceBits(format.pcmEncoding)}")
             super.configure(audioSinkConfig)
         }
     }
@@ -380,8 +326,7 @@ class PlaybackService : MediaSessionService() {
         var previous = SystemClock.elapsedRealtime()
         var sinceSave = 0L
         do {
-            val fading = applyFade()
-            delay(if (fading) 100 else 500)
+            delay(500)
             val now = SystemClock.elapsedRealtime()
             val passed = (now - previous).coerceAtMost(1_000)
             previous = now
@@ -397,71 +342,6 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         } while (player.isPlaying)
-    }
-
-    private fun fadesBetweenTracks(): Boolean =
-        app.settings.prefs.transition == Transition.FADE && !directPath() &&
-            player.isPlaying && player.duration != C.TIME_UNSET
-
-    /** The volume that the place in the track asks for: below 1 only near its ends. */
-    private fun trackVolume(): Float {
-        if (!fadesBetweenTracks()) return 1f
-        val edge = minOf(player.currentPosition, player.duration - player.currentPosition)
-        return (edge / FADE_MS).coerceIn(0f, 1f)
-    }
-
-    /** Fading changes the samples, so it is limited to the ordinary output. */
-    private fun applyFade(): Boolean {
-        // A running ramp owns the volume.
-        if (rampJob?.isActive == true) return fadesBetweenTracks()
-        val volume = trackVolume()
-        if (player.volume != volume) player.volume = volume
-        return fadesBetweenTracks()
-    }
-
-    private suspend fun ramp(to: Float, durationMs: Long) {
-        val from = player.volume
-        val steps = (durationMs / RAMP_STEP_MS).toInt()
-        for (step in 1..steps) {
-            delay(RAMP_STEP_MS)
-            player.volume = from + (to - from) * step / steps
-        }
-    }
-
-    /** Does a waiting skip now, so that quick presses are all counted. */
-    private fun settle() {
-        rampJob?.cancel()
-        if (pausing) {
-            pausing = false
-            player.pause()
-        }
-        val jump = pendingJump
-        pendingJump = null
-        jump?.invoke()
-    }
-
-    /** Fades out, changes the place in the music, fades back in: no click at the cut. */
-    private fun smoothJump(command: String, jump: () -> Unit) {
-        PlaybackLog.add("команда: $command")
-        settle()
-        if (!player.isPlaying || directPath()) {
-            player.volume = 1f
-            jump()
-            return
-        }
-        pendingJump = jump
-        rampJob = scope.launch {
-            ramp(0f, SKIP_OUT_MS)
-            pendingJump = null
-            jump()
-            // Wait until sound is coming again, but not for ever.
-            var waited = 0L
-            while (player.playbackState == Player.STATE_BUFFERING && waited < 1_000) {
-                delay(RAMP_STEP_MS)
-                waited += RAMP_STEP_MS
-            }
-            ramp(1f, SKIP_IN_MS)
-        }
     }
 
     private inner class Journal : AnalyticsListener {
@@ -481,21 +361,20 @@ class PlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) =
             PlaybackLog.add("состояние $state")
 
-        override fun onIsPlayingChanged(eventTime: AnalyticsListener.EventTime, isPlaying: Boolean) =
-            PlaybackLog.add("играет $isPlaying")
-
         override fun onAudioTrackInitialized(
             eventTime: AnalyticsListener.EventTime,
             audioTrackConfig: AudioSink.AudioTrackConfig,
-        ) = PlaybackLog.add("выход открыт ${audioTrackConfig.sampleRate} Гц")
+        ) {
+            PlaybackLog.add("выход открыт ${audioTrackConfig.sampleRate} Гц, ${sourceBits(audioTrackConfig.encoding)}")
+            OutputStatus.flow.update {
+                it.copy(androidRate = audioTrackConfig.sampleRate, androidFormat = sourceBits(audioTrackConfig.encoding))
+            }
+        }
 
         override fun onAudioTrackReleased(
             eventTime: AnalyticsListener.EventTime,
             audioTrackConfig: AudioSink.AudioTrackConfig,
         ) = PlaybackLog.add("выход закрыт")
-
-        override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) =
-            PlaybackLog.add("звук пошёл")
 
         override fun onAudioUnderrun(
             eventTime: AnalyticsListener.EventTime,
@@ -509,59 +388,6 @@ class PlaybackService : MediaSessionService() {
 
         override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: PlaybackException) =
             PlaybackLog.add("ошибка плеера: ${error.errorCodeName} ${error.cause?.message.orEmpty().take(200)}")
-    }
-
-    /** What the notification, headset buttons and the app talk to. */
-    private inner class SmoothPlayer(wrapped: Player) : ForwardingPlayer(wrapped) {
-        private fun soft() = app.settings.prefs.fadeOnPause && !directPath()
-
-        override fun play() {
-            // Already meant to play: leave a running skip alone.
-            if (player.playWhenReady && pendingJump != null) return super.play()
-            // Pressed again while still fading out: just come back up.
-            if (pausing) {
-                pausing = false
-                rampJob?.cancel()
-            }
-            val resuming = !player.playWhenReady || player.volume < 1f
-            settle()
-            if (soft() && resuming) {
-                if (!player.playWhenReady) player.volume = 0f
-                super.play()
-                rampJob = scope.launch { ramp(1f, PAUSE_FADE_MS) }
-            } else {
-                player.volume = 1f
-                super.play()
-            }
-        }
-
-        override fun pause() {
-            settle()
-            if (soft() && player.isPlaying) {
-                pausing = true
-                rampJob = scope.launch {
-                    ramp(0f, PAUSE_FADE_MS)
-                    pausing = false
-                    super@SmoothPlayer.pause()
-                }
-            } else {
-                super.pause()
-            }
-        }
-
-        override fun setPlayWhenReady(playWhenReady: Boolean) {
-            if (playWhenReady) play() else pause()
-        }
-
-        override fun seekTo(positionMs: Long) = smoothJump("перемотка") { super.seekTo(positionMs) }
-        override fun seekTo(mediaItemIndex: Int, positionMs: Long) =
-            smoothJump("трек из очереди") { super.seekTo(mediaItemIndex, positionMs) }
-        override fun seekToNext() = smoothJump("вперёд") { super.seekToNext() }
-        override fun seekToPrevious() = smoothJump("назад") { super.seekToPrevious() }
-        override fun seekToNextMediaItem() = smoothJump("следующий") { super.seekToNextMediaItem() }
-        override fun seekToPreviousMediaItem() = smoothJump("предыдущий") { super.seekToPreviousMediaItem() }
-        override fun setMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long) =
-            smoothJump("новый список") { super.setMediaItems(mediaItems, startIndex, startPositionMs) }
     }
 
     private fun onTrackEnded() {
@@ -590,24 +416,7 @@ class PlaybackService : MediaSessionService() {
         app.userData.addListening(id, passedMs, countNow)
     }
 
-    /** Called on the playback thread, before the audio track is created. */
-    private fun prepareSystemOutput(format: Format) {
-        if (app.settings.prefs.outputMode != OutputMode.SYSTEM_BIT_PERFECT) return
-        // Only uncompressed files can arrive here with more than 16 bits.
-        if (format.pcmEncoding != C.ENCODING_PCM_16BIT && format.pcmEncoding != Format.NO_VALUE) {
-            systemBitPerfect.clear()
-            OutputStatus.flow.update {
-                it.copy(systemMessage = "Файл больше 16 бит: идёт обычным путём", systemBitPerfect = false)
-            }
-            return
-        }
-        val (ok, message) = systemBitPerfect.apply(
-            format.sampleRate, format.channelCount, AudioFormat.ENCODING_PCM_16BIT,
-        )
-        OutputStatus.flow.update { it.copy(systemMessage = message, systemBitPerfect = ok) }
-    }
-
-    /** Rebuilds the audio output so a mode or device change applies to the current track. */
+    /** Rebuilds the audio output so that a new way out applies to the current track. */
     private fun restartOutput(why: String) {
         if (player.playbackState == Player.STATE_IDLE || player.mediaItemCount == 0) return
         PlaybackLog.add("перезапуск вывода: $why")
@@ -637,10 +446,12 @@ class PlaybackService : MediaSessionService() {
         app.userData.save()
         scope.cancel()
         audioManager.unregisterAudioDeviceCallback(deviceCallback)
-        systemBitPerfect.clear()
+        contentResolver.unregisterContentObserver(volumeObserver)
+        unregisterReceiver(volumeReceiver)
         session?.release()
         session = null
         player.release()
+        app.usb.release("плеер закрыт")
         super.onDestroy()
     }
 

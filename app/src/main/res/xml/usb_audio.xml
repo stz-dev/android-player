@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Any device with an audio interface; the app checks for a playback endpoint itself. -->
+<resources>
+    <usb-device class="1" />
+</resources>
