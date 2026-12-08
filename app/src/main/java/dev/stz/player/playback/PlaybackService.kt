@@ -1,5 +1,6 @@
 package dev.stz.player.playback
 
+import java.nio.ByteBuffer
 import android.media.AudioTrack
 import androidx.media3.common.ForwardingPlayer
 import org.ostrichbat2k.usbdac.UsbAudioManager
@@ -108,7 +109,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun onDevicesChanged() {
         val rate = targetRate()
-        if (app.settings.prefs.outputMode == OutputMode.SYSTEM_BIT_PERFECT || rate != resampleRate) restartOutput()
+        if (app.settings.prefs.outputMode == OutputMode.SYSTEM_BIT_PERFECT || rate != resampleRate) restartOutput("устройства")
         resampleRate = rate
     }
 
@@ -269,7 +270,7 @@ class PlaybackService : MediaSessionService() {
                     systemBitPerfect.clear()
                     OutputStatus.flow.update { it.copy(systemMessage = "", systemBitPerfect = false) }
                 }
-                restartOutput()
+                restartOutput("настройки")
             }
         }
         scope.launch {
@@ -304,6 +305,45 @@ class PlaybackService : MediaSessionService() {
         sink: AudioSink,
         private val allowFloat: () -> Boolean,
     ) : ForwardingAudioSink(sink) {
+        private val probe = FeedProbe()
+
+        override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+            probe.offer(buffer, presentationTimeUs)
+            return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount).also(probe::taken)
+        }
+
+        override fun flush() {
+            PlaybackLog.add("выход: очистка")
+            probe.restart()
+            super.flush()
+        }
+
+        override fun reset() {
+            probe.restart()
+            super.reset()
+        }
+
+        override fun play() {
+            PlaybackLog.add("выход: старт")
+            super.play()
+        }
+
+        override fun pause() {
+            PlaybackLog.add("выход: пауза")
+            super.pause()
+        }
+
+        override fun handleDiscontinuity() {
+            PlaybackLog.add("выход: разрыв во времени")
+            super.handleDiscontinuity()
+        }
+
+        override fun setVolume(volume: Float) {
+            // Only the ends of a ramp, or the log would be all volume steps.
+            if (volume == 0f || volume == 1f) PlaybackLog.add("громкость плеера ${volume.toInt()}")
+            super.setVolume(volume)
+        }
+
         override fun getFormatSupport(format: Format): Int {
             if (format.pcmEncoding != C.ENCODING_PCM_FLOAT) return super.getFormatSupport(format)
             if (!allowFloat()) return AudioSink.SINK_FORMAT_SUPPORTED_WITH_TRANSCODING
@@ -319,6 +359,7 @@ class PlaybackService : MediaSessionService() {
             OutputStatus.flow.update {
                 it.copy(decodedHighRes = encoding != C.ENCODING_PCM_16BIT && encoding != Format.NO_VALUE)
             }
+            PlaybackLog.add("выход: настройка ${audioSinkConfig.format.sampleRate} Гц")
             super.configure(audioSinkConfig)
         }
     }
@@ -557,9 +598,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     /** Rebuilds the audio output so a mode or device change applies to the current track. */
-    private fun restartOutput() {
+    private fun restartOutput(why: String) {
         if (player.playbackState == Player.STATE_IDLE || player.mediaItemCount == 0) return
-        PlaybackLog.add("перезапуск вывода")
+        PlaybackLog.add("перезапуск вывода: $why")
         val position = player.currentPosition
         player.stop()
         player.seekTo(position)
