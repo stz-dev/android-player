@@ -104,25 +104,26 @@ const val ART_SMALL = 192
 const val ART_MEDIUM = 400
 const val ART_LARGE = 800
 
-private data class ArtKey(val albumId: Long, val pixels: Int)
+// By song, not album: songs that share an album name may carry different covers.
+private data class ArtKey(val trackId: Long, val pixels: Int)
 
 private val artCache = object : LruCache<ArtKey, Bitmap>(48 * 1024 * 1024) {
     override fun sizeOf(key: ArtKey, value: Bitmap) = value.byteCount
 }
 
-// Albums known to have no cover, so that scrolling does not retry them.
+// Songs known to have no cover, so that scrolling does not retry them.
 private val withoutArt: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
 fun forgetMissingArtwork() = withoutArt.clear()
 
 suspend fun loadArtwork(context: Context, track: Track, pixels: Int = ART_SMALL): Bitmap? {
-    val key = ArtKey(track.albumId, pixels)
+    val key = ArtKey(track.id, pixels)
     artCache.get(key)?.let { return it }
-    if (track.albumId in withoutArt) return null
+    if (track.id in withoutArt) return null
     return withContext(Dispatchers.IO) {
         // Files without a cover throw; they get the placeholder.
         runCatching { context.contentResolver.loadThumbnail(track.uri, Size(pixels, pixels), null) }
-            .onFailure { if (it is FileNotFoundException) withoutArt.add(track.albumId) }
+            .onFailure { if (it is FileNotFoundException) withoutArt.add(track.id) }
             .getOrNull()
             ?.also { artCache.put(key, it) }
     }
@@ -142,7 +143,7 @@ fun Artwork(
     spin: () -> Float = { 0f },
 ) {
     val context = LocalContext.current
-    val bitmap by produceState(track?.let { artCache.get(ArtKey(it.albumId, pixels)) }, track?.id, pixels) {
+    val bitmap by produceState(track?.let { artCache.get(ArtKey(it.id, pixels)) }, track?.id, pixels) {
         value = track?.let { loadArtwork(context, it, pixels) }
     }
     val shape = outlineShape ?: RoundedCornerShape(corner)

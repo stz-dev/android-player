@@ -102,7 +102,8 @@ class PlaybackService : MediaSessionService() {
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = app.usb.scan()
     }
 
-    // Volume keys and the slider change Android's music volume; under the driver it is the DAC's.
+    // Volume keys and the slider change Android's music volume; under the driver the player
+    // applies it to the samples (the DAC's own control is left alone).
     private val volumeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = applyDacVolume()
     }
@@ -113,8 +114,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun applyDacVolume() {
-        val hardware = app.usb.applyVolume() ?: return
-        OutputStatus.flow.update { status -> status.copy(usb = status.usb?.copy(hardwareVolume = hardware)) }
+        val untouched = app.usb.applyVolume() ?: return
+        OutputStatus.flow.update { status -> status.copy(usb = status.usb?.copy(untouched = untouched)) }
     }
 
     override fun onCreate() {
@@ -195,12 +196,8 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 resumeJob?.cancel()
-                // Another app takes over: it gets the DAC back. The output is rebuilt on the
-                // next play, so nothing waits in a DAC that is gone.
-                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS && app.usb.state.value.dac != null) {
-                    player.stop()
-                    app.usb.release("другое приложение взяло звук")
-                }
+                // Calls and other apps take the audio focus, which pauses the player; the USB
+                // output gives the DAC back to Android on any pause.
                 if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) onTrackEnded()
             }
 
@@ -278,11 +275,9 @@ class PlaybackService : MediaSessionService() {
         val android = AudioTrackAudioOutputProvider.Builder(context).build()
         return DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(float)
-            // Converts the rate only when the DAC cannot take the file's. This runs before the
-            // output is chosen, so the DAC is claimed here already.
-            .setAudioProcessors(
-                arrayOf(ResamplingProcessor { rate -> if (app.usb.usable()) app.usb.acquire()?.fitRate(rate) ?: rate else rate })
-            )
+            // Converts the rate only when the DAC cannot take the file's; what the DAC takes is
+            // remembered, so the DAC is not claimed for this.
+            .setAudioProcessors(arrayOf(ResamplingProcessor { rate -> app.usb.profile()?.fitRate(rate) ?: rate }))
             .setAudioOutputProvider(UsbAudioOutputProvider(app.usb, android))
             .build()
     }

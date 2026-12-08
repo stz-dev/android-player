@@ -1,6 +1,8 @@
 package dev.stz.player.playback
 
 import android.media.AudioDeviceInfo
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
@@ -59,13 +61,13 @@ class UsbAudioOutputProvider(
 
     override fun getOutputConfig(formatConfig: AudioOutputProvider.FormatConfig): AudioOutputProvider.OutputConfig {
         val format = formatConfig.format
-        val dac = if (isPcm(formatConfig)) usb.acquire() else null
-        if (dac != null && dac.bitsFor(format.sampleRate, format.channelCount) > 0) {
+        val profile = if (isPcm(formatConfig)) usb.profile() else null
+        if (profile != null && profile.bitsFor(format.sampleRate, format.channelCount) > 0) {
             val config = AudioOutputProvider.OutputConfig.Builder()
                 .setEncoding(format.pcmEncoding)
                 .setSampleRate(format.sampleRate)
                 .setChannelMask(Util.getAudioTrackChannelConfig(format.channelCount))
-                .setBufferSize(dac.bufferFrames.coerceAtLeast(1) * Util.getPcmFrameSize(format.pcmEncoding, format.channelCount))
+                .setBufferSize(UsbAudioOutput.bufferFrames(format.sampleRate) * Util.getPcmFrameSize(format.pcmEncoding, format.channelCount))
                 .setAudioAttributes(formatConfig.audioAttributes)
                 .setAudioSessionId(formatConfig.audioSessionId)
                 .setVirtualDeviceId(formatConfig.virtualDeviceId)
@@ -73,7 +75,7 @@ class UsbAudioOutputProvider(
             remember(config)
             return config
         }
-        if (dac != null) {
+        if (profile != null) {
             // Android plays it, and it can only reach the DAC when the driver lets it go.
             PlaybackLog.add("ЦАП не берёт ${format.sampleRate} Гц, ${format.channelCount} кан.: вывод через Android")
             usb.giveUp("Формат не подходит ЦАПу: ${format.sampleRate} Гц, ${format.channelCount} кан.")
@@ -82,85 +84,139 @@ class UsbAudioOutputProvider(
     }
 
     override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
-        if (isForUsb(config)) {
-            val dac = usb.acquire() ?: throw AudioOutputProvider.InitializationException()
-            try {
-                return UsbAudioOutput(usb, dac, config)
-            } catch (e: AudioOutputProvider.InitializationException) {
-                // The next try goes through Android, which gets the DAC back.
-                usb.giveUp("Поток на ЦАП не запустился")
-                throw e
-            }
-        }
+        // The DAC is not claimed here: the output takes it when it starts playing.
+        if (isForUsb(config) && usb.profile() != null) return UsbAudioOutput(usb, config)
         OutputStatus.flow.update { it.copy(usb = null) }
         return super.getAudioOutput(config)
     }
 }
 
-/** One output on the USB driver, for one format, as Media3 sees it. */
+/**
+ * One output on the USB driver, for one format, as Media3 sees it. It holds the DAC only while
+ * playing: a pause gives it back to Android, keeping the samples that were not played yet,
+ * and play claims it again and plays those first, so nothing is lost or repeated.
+ */
 class UsbAudioOutput(
     private val usb: UsbDacManager,
-    private var dac: UsbDac,
     private val config: AudioOutputProvider.OutputConfig,
 ) : AudioOutput {
     private val listeners = CopyOnWriteArraySet<AudioOutput.Listener>()
     private val channels = Integer.bitCount(config.channelMask).coerceAtLeast(1)
     private val format = driverFormat(config.encoding)
+    private val main = Handler(Looper.getMainLooper())
+    private val park = Runnable { park() }
+
+    private val lock = Any()
+    private var dac: UsbDac? = null
+    private var playing = false
     private var broken = false
+    private var gain = 1f
+    /** Frames played under earlier claims of the DAC since the last flush. */
+    private var baseFrames = 0L
+    /** Samples taken out of the driver at the last pause, in the DAC's channel count. */
+    private var unplayed: IntArray? = null
 
-    init {
-        start()
-    }
-
-    private fun start() {
-        val bits = dac.start(config.sampleRate, channels)
+    /** Claims the DAC and starts the stream; false when that did not work. */
+    private fun claim(): Boolean {
+        val held = dac
+        if (held != null && held.isOpen && !held.dead) return true
+        dac = null
+        val claimed = usb.acquire() ?: return false
+        val bits = claimed.start(config.sampleRate, channels)
         if (bits <= 0) {
             PlaybackLog.add("USB: поток не запустился ($bits)")
-            throw AudioOutputProvider.InitializationException()
+            // The next output goes through Android, which gets the DAC back.
+            usb.giveUp("Поток на ЦАП не запустился")
+            return false
         }
+        claimed.setPlayerGain(gain)
+        unplayed?.let { claimed.restore(it) }
+        unplayed = null
+        dac = claimed
         PlaybackLog.add("USB: ${config.sampleRate} Гц, ${sourceBits(config.encoding)} -> ЦАП $bits бит")
         OutputStatus.flow.update {
-            it.copy(usb = UsbRoute(dac.name, config.sampleRate, bits, sourceBits(config.encoding), dac.hardwareVolume))
+            it.copy(usb = UsbRoute(claimed.name, config.sampleRate, bits, sourceBits(config.encoding), claimed.untouched))
         }
+        return true
     }
 
-    /** A DAC given back to Android during a long pause is claimed again here. */
-    private fun ensureDac(): Boolean {
-        if (dac.isOpen && !dac.dead) return true
-        val again = usb.acquire() ?: return false
-        dac = again
-        return runCatching { start() }.isSuccess
+    /** On pause: keeps what was not played and gives the DAC back to Android. */
+    private fun park() {
+        synchronized(lock) {
+            val held = dac ?: return
+            if (playing) return
+            baseFrames += held.positionFrames()
+            unplayed = held.takeUnplayed()
+            dac = null
+            usb.release("пауза: ЦАП отдан Android", only = held)
+        }
     }
 
     override fun play() {
-        if (!ensureDac() || !dac.play()) {
-            broken = true
-            return
+        main.removeCallbacks(park)
+        synchronized(lock) {
+            playing = true
+            if (!claim() || dac?.play() != true) {
+                broken = true
+                return
+            }
         }
         listeners.forEach { it.onPositionAdvancing(System.currentTimeMillis()) }
     }
 
-    override fun pause() = dac.pause()
-
-    override fun write(buffer: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
-        if (broken || !dac.isOpen || dac.dead) {
-            // Media3 builds a new output after this; without a DAC it goes to Android.
-            throw AudioOutput.WriteException(-1, true)
+    override fun pause() {
+        synchronized(lock) {
+            playing = false
+            dac?.pause()
         }
-        dac.write(buffer, format, channels)
-        return !buffer.hasRemaining()
+        // The last packets on their way still play out; then the DAC goes back.
+        main.removeCallbacks(park)
+        main.postDelayed(park, PARK_DELAY_MS)
     }
 
-    override fun flush() = dac.drop()
+    override fun write(buffer: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
+        synchronized(lock) {
+            if (broken) throw AudioOutput.WriteException(-1, true)
+            // Paused without the DAC: nothing is taken until it plays again.
+            val held = dac ?: return false
+            if (!held.isOpen || held.dead) {
+                // Media3 builds a new output after this; without a DAC it goes to Android.
+                throw AudioOutput.WriteException(-1, true)
+            }
+            held.write(buffer, format, channels)
+            return !buffer.hasRemaining()
+        }
+    }
+
+    override fun flush() {
+        synchronized(lock) {
+            dac?.drop()
+            unplayed = null
+            baseFrames = 0
+        }
+    }
 
     override fun stop() = Unit
 
     override fun release() {
-        dac.drop()
+        main.removeCallbacks(park)
+        synchronized(lock) {
+            dac?.drop()
+            // A player stopped on pause gives the DAC back now; a playing one keeps it for the
+            // next output (the next track or a seek).
+            if (!playing) dac?.let { usb.release("вывод закрыт", only = it) }
+            dac = null
+            unplayed = null
+        }
         listeners.forEach { it.onReleased() }
     }
 
-    override fun setVolume(volume: Float) = dac.setPlayerGain(volume)
+    override fun setVolume(volume: Float) {
+        synchronized(lock) {
+            gain = volume
+            dac?.setPlayerGain(volume)
+        }
+    }
 
     override fun isOffloadedPlayback() = false
 
@@ -168,9 +224,11 @@ class UsbAudioOutput(
 
     override fun getSampleRate() = config.sampleRate
 
-    override fun getBufferSizeInFrames(): Long = dac.bufferFrames.toLong()
+    override fun getBufferSizeInFrames(): Long = bufferFrames(config.sampleRate).toLong()
 
-    override fun getPositionUs(): Long = dac.positionFrames() * C.MICROS_PER_SECOND / config.sampleRate
+    override fun getPositionUs(): Long = synchronized(lock) {
+        (baseFrames + (dac?.positionFrames() ?: 0)) * C.MICROS_PER_SECOND / config.sampleRate
+    }
 
     override fun getPlaybackParameters(): PlaybackParameters = PlaybackParameters.DEFAULT
 
@@ -195,6 +253,14 @@ class UsbAudioOutput(
     override fun setAuxEffectSendLevel(level: Float) = Unit
 
     override fun setPreferredDevice(preferredDevice: AudioDeviceInfo?) = Unit
+
+    companion object {
+        /** How long after a pause the DAC goes back to Android: the packets in flight play out. */
+        private const val PARK_DELAY_MS = 150L
+
+        /** The driver's ring: 0.3 s, as kRingSeconds in usb_dac.cpp. */
+        fun bufferFrames(rate: Int) = rate * 3 / 10
+    }
 }
 
 fun sourceBits(encoding: Int): String = when (encoding) {

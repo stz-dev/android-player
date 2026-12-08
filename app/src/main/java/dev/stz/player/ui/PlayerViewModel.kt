@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,8 +56,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val allTracks = _allTracks.asStateFlow()
 
     /** What the library shows: without hidden folders and too short files. */
-    val tracks = combine(_allTracks, app.settings.flow) { all, prefs ->
-        all.filter { it.folder !in prefs.hiddenFolders && it.durationMs >= prefs.minDurationSec * 1000L }
+    val tracks = combine(
+        _allTracks,
+        // Only these two settings matter here; the others do not refilter the library.
+        app.settings.flow.map { it.hiddenFolders to it.minDurationSec }.distinctUntilChanged(),
+    ) { all, (hidden, minSec) ->
+        all.filter { it.folder !in hidden && it.durationMs >= minSec * 1000L }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _state = MutableStateFlow(PlayerUiState())
@@ -70,9 +76,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var byId: Map<Long, Track> = emptyMap()
     private val tagCache = ConcurrentHashMap<Long, TagInfo>()
 
-    private var shuffle = false
+    private var shuffle = app.settings.shuffle
     // The order before shuffling, to return to.
-    private var originalOrder: List<Long> = emptyList()
+    private var originalOrder: List<Long> = app.settings.originalOrder
+        set(value) {
+            field = value
+            app.settings.originalOrder = value
+        }
+    private var queueRestored = false
 
     private var controller: MediaController? = null
     private val controllerFuture = MediaController.Builder(
@@ -91,6 +102,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 })
             }
+            restoreQueue()
             refreshQueue()
             refresh()
         }, ContextCompat.getMainExecutor(application))
@@ -100,7 +112,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     suspend fun poll() {
         while (true) {
             refresh()
-            delay(250)
+            delay(if (_state.value.isPlaying) 250 else 1_000)
         }
     }
 
@@ -111,6 +123,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             tagCache.clear()
             forgetMissingArtwork()
             _allTracks.value = found
+            pruneQueue()
+            restoreQueue()
             refreshQueue()
             refresh()
         }
@@ -155,11 +169,37 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /**
+     * Takes songs that are gone from the phone out of the player's queue, so that the queue
+     * screen and the player count the same songs.
+     */
+    private fun pruneQueue() {
+        val player = controller ?: return
+        if (byId.isEmpty()) return
+        for (index in player.mediaItemCount - 1 downTo 0) {
+            if (player.getMediaItemAt(index).mediaId.toLongOrNull() !in byId) player.removeMediaItem(index)
+        }
+    }
+
+    /** Puts the last session's queue back, without playing, once both the library and the player are ready. */
+    private fun restoreQueue() {
+        val player = controller ?: return
+        if (queueRestored || byId.isEmpty()) return
+        queueRestored = true
+        player.repeatMode = app.settings.repeatMode
+        if (player.mediaItemCount > 0) return
+        val saved = app.settings.queueIds.mapNotNull { byId[it] }
+        val index = saved.indexOfFirst { it.id == app.settings.lastTrackId }
+        if (index < 0) return
+        val position = if (app.settings.prefs.restorePosition) app.settings.lastPositionMs else 0
+        player.setMediaItems(saved.map { it.toMediaItem() }, index, position)
+    }
+
     private fun refreshQueue() {
         val player = controller ?: return
-        _queue.value = (0 until player.mediaItemCount).mapNotNull {
-            byId[player.getMediaItemAt(it).mediaId.toLongOrNull()]
-        }
+        val ids = (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).mediaId.toLongOrNull() }
+        _queue.value = ids.mapNotNull { byId[it] }
+        if (ids.isNotEmpty()) app.settings.queueIds = ids
     }
 
     private fun refresh() {
@@ -190,7 +230,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             ?.getTrackFormat(0) ?: return ""
         return listOfNotNull(
             format.sampleMimeType?.substringAfter('/')?.uppercase()?.replace("MPEG", "MP3"),
-            format.sampleRate.takeIf { it > 0 }?.let { "${it / 1000.0} кГц" },
+            format.sampleRate.takeIf { it > 0 }?.let(::khz),
             format.bitrate.takeIf { it > 0 }?.let { "${it / 1000} кбит/с" },
         ).joinToString(" · ")
     }
@@ -217,6 +257,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun shuffleAll(list: List<Track> = tracks.value) {
         if (list.isEmpty()) return
         shuffle = true
+        app.settings.shuffle = true
         play(list, list.indices.random())
     }
 
@@ -247,6 +288,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     /** Reorders the upcoming part of the queue, so the queue screen is always the play order. */
     fun toggleShuffle() {
         shuffle = !shuffle
+        app.settings.shuffle = shuffle
         val player = controller
         if (player != null && player.mediaItemCount > 0) {
             val items = _queue.value
@@ -270,6 +312,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
                 else -> Player.REPEAT_MODE_OFF
             }
+            app.settings.repeatMode = it.repeatMode
         }
         refresh()
     }

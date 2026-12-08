@@ -13,12 +13,13 @@ internal object NativeDac {
     external fun bitsFor(handle: Long, rate: Int, channels: Int): Int
     external fun start(handle: Long, rate: Int, channels: Int): Int
     external fun resume(handle: Long): Boolean
-    external fun standby(handle: Long)
+    /** [channels] 0 means the DAC's own channel count, as takeUnplayed() gives. */
     external fun write(handle: Long, buffer: ByteBuffer, offset: Int, length: Int, format: Int, channels: Int): Int
     external fun setPlaying(handle: Long, playing: Boolean)
     external fun drop(handle: Long)
     external fun position(handle: Long): Long
     external fun bufferFrames(handle: Long): Int
+    external fun takeUnplayed(handle: Long): IntArray
     external fun setVolume(handle: Long, db: Double): Int
     external fun setPlayerGain(handle: Long, gain: Float)
     external fun state(handle: Long): Int
@@ -34,6 +35,6 @@ internal object NativeDac {
 
     const val STATE_STREAMING = 1
     const val STATE_DEAD = 2
-    const val STATE_HARDWARE_VOLUME = 4
+    const val STATE_UNTOUCHED = 4
     const val STATE_FEEDBACK = 8
 }

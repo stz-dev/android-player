@@ -20,8 +20,12 @@ private const val ACTION_PERMISSION = "dev.stz.usbaudio.PERMISSION"
 /**
  * Finds a USB DAC, asks for access to it and claims it from Android when the player needs it.
  *
+ * The DAC is held only while music plays: on pause it goes back to Android at once, so that
+ * calls, videos and other apps play in the same headphones.
+ *
  * [enabled] says whether direct output is switched on; [volumeDb] gives the loudness that a
- * freshly claimed DAC must get before any sound reaches it.
+ * freshly claimed DAC must get before any sound reaches it. The DAC's own volume control is
+ * never written; the loudness is made digitally.
  */
 class UsbDacManager(
     private val context: Context,
@@ -44,6 +48,7 @@ class UsbDacManager(
 
     private val asked = mutableSetOf<String>()
     private val failed = mutableSetOf<String>()
+    private val profiles = HashMap<String, DacProfile>()
     private val lines = ArrayDeque<String>()
 
     val available: Boolean get() = NativeDac.loaded
@@ -54,7 +59,11 @@ class UsbDacManager(
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     val gone = intent.deviceExtra()
                     if (gone != null && gone.deviceName == _state.value.dac?.device?.deviceName) release("ЦАП отключён")
-                    gone?.let { failed.remove(it.deviceName); asked.remove(it.deviceName) }
+                    gone?.let {
+                        failed.remove(it.deviceName)
+                        asked.remove(it.deviceName)
+                        synchronized(this@UsbDacManager) { profiles.remove(it.deviceName) }
+                    }
                 }
                 ACTION_PERMISSION -> note(
                     if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) "доступ разрешён" else "доступ не дан"
@@ -137,6 +146,7 @@ class UsbDacManager(
             return null
         }
         val dac = UsbDac(device, connection, handle)
+        profiles[device.deviceName] = dac.profile
         // Loudness first, sound later.
         dac.setVolume(volumeDb())
         note("ЦАП занят за ${SystemClock.elapsedRealtime() - started} мс: ${dac.name}, ${dac.info}, частоты ${dac.rates}")
@@ -144,10 +154,26 @@ class UsbDacManager(
         return dac
     }
 
+    /**
+     * What the plugged-in DAC can play, without holding it: remembered from the last claim.
+     * Only the first time after plugging in is the DAC claimed for a moment to learn it.
+     */
+    @Synchronized
+    fun profile(): DacProfile? {
+        if (!usable()) return null
+        val device = _state.value.device ?: return null
+        profiles[device.deviceName]?.let { return it }
+        val held = _state.value.dac != null
+        val dac = acquire() ?: return null
+        if (!held) release("свойства ЦАПа прочитаны")
+        return dac.profile
+    }
+
     /** Gives the DAC back to Android, so that other apps and the system can use it. */
     @Synchronized
-    fun release(why: String) {
+    fun release(why: String, only: UsbDac? = null) {
         val dac = _state.value.dac ?: return
+        if (only != null && only !== dac) return
         dac.close()
         note("ЦАП отпущен: $why")
         _state.update { it.copy(dac = null) }

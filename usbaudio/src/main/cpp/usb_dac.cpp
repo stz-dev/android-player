@@ -48,6 +48,9 @@ constexpr int kTransfers = 12;
 constexpr int kFeedbackTransfers = 3;
 constexpr double kRingSeconds = 0.3;
 
+/** A control transfer's result: bytes on success, an error name otherwise. */
+const char *outcome(int r) { return r >= 0 ? "готово" : libusb_error_name(r); }
+
 int64_t nowNs() {
     timespec ts{};
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -202,12 +205,12 @@ struct Dac {
     std::atomic<int64_t> lastCompleteNs{0};
     std::atomic<int> underruns{0};
 
-    // Volume: the part the DAC's own control does not cover is done here.
+    // Volume, done on the samples; the DAC's own control is left alone.
     double lastDb = -INFINITY;
     bool volumeKnown = false;
     std::atomic<double> digitalGain{0.0};
     std::atomic<float> playerGain{1.0f};
-    std::atomic<bool> hardwareVolume{false};
+    std::atomic<bool> untouched{false};
     double gain = 0.0;
     double smoothing = 0.005;
     Dither dither;
@@ -230,16 +233,6 @@ struct Dac {
         if (r != 2) return false;
         out = static_cast<int16_t>(data[0] | (data[1] << 8));
         return true;
-    }
-
-    bool writeVolume(int channel, int16_t value) const {
-        uint8_t data[2] = {static_cast<uint8_t>(value & 0xFF), static_cast<uint8_t>((value >> 8) & 0xFF)};
-        return ctrlOut(0x01, static_cast<uint16_t>((0x02 << 8) | channel), fuIndex(), data, 2) >= 0;
-    }
-
-    void unmute(int channel) const {
-        uint8_t zero = 0;
-        ctrlOut(0x01, static_cast<uint16_t>((0x01 << 8) | channel), fuIndex(), &zero, 1);
     }
 
     Range volumeRange(int channel) const {
@@ -605,8 +598,10 @@ struct Dac {
             note("громкость ЦАПа: общий %d..%d шаг %d (%d), каналы %d..%d шаг %d (%d)",
                  masterRange.min, masterRange.max, masterRange.res, masterRange.valid,
                  channelRange.min, channelRange.max, channelRange.res, channelRange.valid);
-            if (fuMaster) unmute(0);
-            for (int c = 1; c <= std::min(fuChannelCount, 2); c++) unmute(c);
+            // Read only: the DAC's own volume stays as the user or Android left it.
+            int16_t now = 0;
+            if (fuChannels && readVolume(1, now)) note("громкость ЦАПа сейчас %.1f дБ (не меняется)", now / 256.0);
+            else if (fuMaster && readVolume(0, now)) note("громкость ЦАПа сейчас %.1f дБ (не меняется)", now / 256.0);
         }
         eventsRun = true;
         events = std::thread([this] { eventLoop(); });
@@ -660,14 +655,14 @@ struct Dac {
             uint8_t back[4] = {0, 0, 0, 0};
             const int g = ctrlIn(0x01, 0x0100, index, back, 4);
             const uint32_t now = back[0] | (back[1] << 8) | (back[2] << 16) | (static_cast<uint32_t>(back[3]) << 24);
-            note("частота часов %u: запись %s, сейчас %u (%d)", wanted, libusb_error_name(r), now, g);
+            note("частота часов %u: запись %s, сейчас %u (%d)", wanted, outcome(r), now, g);
         } else {
             if (!cur.rateControl && cur.rates.size() <= 1) return;
             uint8_t data[3] = {static_cast<uint8_t>(wanted), static_cast<uint8_t>(wanted >> 8), static_cast<uint8_t>(wanted >> 16)};
             const int r = libusb_control_transfer(handle, 0x22, 0x01, 0x0100, cur.ep, data, 3, 300);
             uint8_t back[3] = {0, 0, 0};
             const int g = libusb_control_transfer(handle, 0xA2, 0x81, 0x0100, cur.ep, back, 3, 300);
-            note("частота %u: запись %s, сейчас %u (%d)", wanted, libusb_error_name(r),
+            note("частота %u: запись %s, сейчас %u (%d)", wanted, outcome(r),
                  static_cast<unsigned>(back[0] | (back[1] << 8) | (back[2] << 16)), g);
         }
     }
@@ -976,6 +971,7 @@ struct Dac {
     }
 
     int write(const uint8_t *data, int length, int format, int inChannels) {
+        if (inChannels == 0) inChannels = cur.channels;  // samples from takeUnplayed()
         if (ringFrames == 0 || inChannels <= 0) return 0;
         int bytes = 1;
         switch (format) {
@@ -1042,69 +1038,35 @@ struct Dac {
 
     // ---- volume -------------------------------------------------------------------------
 
-    static int16_t toRaw(double db, const Range &range) {
-        long raw = std::lround(db * 256.0);
-        if (range.res > 1) {
-            // Round towards the quieter step.
-            const long steps = (range.max - raw + range.res - 1) / range.res;
-            raw = range.max - steps * range.res;
-        }
-        return static_cast<int16_t>(std::max<long>(range.min, std::min<long>(range.max, raw)));
-    }
-
     /**
-     * Sets the loudness to [db] (0 is full scale). The DAC's own control is used when it reads
-     * back what was written; whatever it does not do is done digitally, so the result never
-     * goes above [db] even when a DAC ignores its control or sits above 0 dB.
+     * Sets the loudness to [db] (0 is full scale) by scaling the samples, with TPDF dither.
+     * The DAC's own volume control is never written. At 0 dB the samples go out untouched.
      */
     int applyVolume(double db) {
         lastDb = db;
         volumeKnown = true;
         if (!(db > -120.0)) {
             digitalGain = 0.0;
-            hardwareVolume = false;
+            untouched = false;
             return 0;
         }
-        double hardwareDb = 0.0;
-        bool working = false;
-        if (handle != nullptr && fuId >= 0) {
-            bool masterOk = false;
-            if (fuMaster && masterRange.valid) {
-                const int16_t want = toRaw(db, masterRange);
-                writeVolume(0, want);
-                int16_t got = 0;
-                if (readVolume(0, got)) {
-                    masterOk = std::abs(got - want) <= std::max<int>(masterRange.res, 64);
-                    hardwareDb += got / 256.0;
-                }
-            } else if (fuMaster) {
-                int16_t got = 0;
-                if (readVolume(0, got)) hardwareDb += got / 256.0;
-            }
-            if (fuChannels && channelRange.valid) {
-                const int16_t want = toRaw(masterOk ? 0.0 : db, channelRange);
-                bool all = true;
-                double loudest = -1000.0;
-                for (int c = 1; c <= std::min(fuChannelCount, 2); c++) {
-                    writeVolume(c, want);
-                    int16_t got = 0;
-                    if (readVolume(c, got)) {
-                        all = all && std::abs(got - want) <= std::max<int>(channelRange.res, 64);
-                        loudest = std::max(loudest, got / 256.0);
-                    } else {
-                        all = false;
-                    }
-                }
-                if (loudest > -1000.0) hardwareDb += loudest;
-                working = masterOk || all;
-            } else {
-                working = masterOk;
-            }
-        }
-        const double digitalDb = std::min(0.0, db - hardwareDb);
+        const double digitalDb = std::min(0.0, db);
         digitalGain = std::fabs(digitalDb) < 0.01 ? 1.0 : std::pow(10.0, digitalDb / 20.0);
-        hardwareVolume = working && std::fabs(digitalDb) < 0.01;
-        return hardwareVolume.load() ? 2 : 1;
+        untouched = std::fabs(digitalDb) < 0.01;
+        return untouched.load() ? 2 : 1;
+    }
+
+    /** Takes out what waits in the ring, not yet played, so that it can go into a later stream. */
+    std::vector<int32_t> takeUnplayed() {
+        std::lock_guard<std::mutex> lock(ringLock);
+        std::vector<int32_t> out(ringCount * cur.channels);
+        for (size_t f = 0; f < ringCount; f++) {
+            const size_t at = (ringHead + f) % ringFrames;
+            memcpy(out.data() + f * cur.channels, ring.data() + at * cur.channels, cur.channels * sizeof(int32_t));
+        }
+        ringHead = 0;
+        ringCount = 0;
+        return out;
     }
 };
 
@@ -1245,6 +1207,15 @@ JNIEXPORT jint JNICALL Java_dev_stz_usbaudio_NativeDac_bufferFrames(JNIEnv *, jo
     return static_cast<jint>(from(handle)->ringFrames);
 }
 
+JNIEXPORT jintArray JNICALL Java_dev_stz_usbaudio_NativeDac_takeUnplayed(JNIEnv *env, jobject, jlong handle) {
+    const std::vector<int32_t> samples = from(handle)->takeUnplayed();
+    jintArray result = env->NewIntArray(static_cast<jsize>(samples.size()));
+    if (result != nullptr && !samples.empty()) {
+        env->SetIntArrayRegion(result, 0, static_cast<jsize>(samples.size()), reinterpret_cast<const jint *>(samples.data()));
+    }
+    return result;
+}
+
 JNIEXPORT jint JNICALL Java_dev_stz_usbaudio_NativeDac_setVolume(JNIEnv *, jobject, jlong handle, jdouble db) {
     return from(handle)->applyVolume(db);
 }
@@ -1255,7 +1226,7 @@ JNIEXPORT void JNICALL Java_dev_stz_usbaudio_NativeDac_setPlayerGain(JNIEnv *, j
 
 JNIEXPORT jint JNICALL Java_dev_stz_usbaudio_NativeDac_state(JNIEnv *, jobject, jlong handle) {
     Dac *dac = from(handle);
-    return (dac->streaming.load() ? 1 : 0) | (dac->dead.load() ? 2 : 0) | (dac->hardwareVolume.load() ? 4 : 0) |
+    return (dac->streaming.load() ? 1 : 0) | (dac->dead.load() ? 2 : 0) | (dac->untouched.load() ? 4 : 0) |
            (dac->feedbackQ16.load() != 0 ? 8 : 0);
 }
 

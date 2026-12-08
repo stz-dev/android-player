@@ -71,7 +71,7 @@ fun FileInfo(model: PlayerViewModel, track: Track) {
         Fact("Папка", track.folder)
         Fact("Формат", track.mimeType.substringAfter('/').removePrefix("x-").uppercase().replace("MPEG", "MP3"))
         Fact("Разрядность", tags?.bitsPerSample?.let { "$it бит" })
-        Fact("Частота", tags?.sampleRateHz?.let { "${it / 1000.0} кГц" })
+        Fact("Частота", tags?.sampleRateHz?.let(::khz))
         Fact("Битрейт", track.bitrate.takeIf { it > 0 }?.let { "${it / 1000} кбит/с" })
         Fact("Длина", formatTime(track.durationMs))
         Fact("Размер", facts?.let { Formatter.formatShortFileSize(context, it.bytes) })

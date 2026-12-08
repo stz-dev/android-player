@@ -10,8 +10,8 @@ data class UsbRoute(
     val dacBits: Int,
     /** What the decoder hands over: "16 бит", "float" and so on. */
     val source: String,
-    /** The DAC's own volume control does the loudness, so the samples go out untouched. */
-    val hardwareVolume: Boolean,
+    /** Full volume: the samples go out exactly as decoded. */
+    val untouched: Boolean,
 )
 
 /** What the screens show about the sound path of the current track. */

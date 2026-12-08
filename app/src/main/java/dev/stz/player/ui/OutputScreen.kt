@@ -38,9 +38,11 @@ import dev.stz.player.playback.Route
 import dev.stz.player.playback.currentRoute
 import kotlin.math.roundToInt
 
-private fun khz(rate: Int): String {
-    val value = rate / 1000.0
-    return (if (value % 1.0 == 0.0) value.toInt().toString() else "%.1f".format(value)) + " кГц"
+/** "44,1 кГц", "48 кГц": one way of writing a rate across the app. */
+fun khz(rate: Int): String {
+    // Up to three decimals, trailing zeros dropped: 44,1 · 48 · 11,025.
+    val digits = "%.3f".format(rate / 1000.0).trimEnd('0').trimEnd(',', '.')
+    return "$digits кГц"
 }
 
 /** One honest line about where the current track goes. */
@@ -49,13 +51,14 @@ fun outputLabel(model: PlayerViewModel): String {
     val status by OutputStatus.flow.collectAsState()
     val usb by model.app.usb.state.collectAsState()
     val route = status.usb
-    if (route != null && usb.dac != null) {
+    // The route stays while paused, when the DAC is lent to Android.
+    if (route != null && usb.device != null) {
         val file = status.sampleRateHz
-        val untouched = route.hardwareVolume && (file == null || file == route.rate) && (status.fileBits ?: 16) <= route.dacBits
+        val untouched = route.untouched && (file == null || file == route.rate) && (status.fileBits ?: 16) <= route.dacBits
         val how = when {
             untouched -> "bit-perfect"
             file != null && file != route.rate -> "частота пересчитана из ${khz(file)}"
-            !route.hardwareVolume -> "громкость цифровая"
+            !route.untouched -> "громкость цифровая"
             else -> "файл глубже ЦАПа"
         }
         return "Напрямую на ЦАП · ${khz(route.rate)} · ${route.dacBits} бит · $how"
@@ -102,7 +105,7 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
         usb.device?.let { appendLine("USB: ${it.productName}, доступ ${if (usb.permitted) "есть" else "нет"}") }
         if (dac != null) {
             appendLine("ЦАП: ${dac.info}; частоты ${dac.rates}")
-            appendLine("Аппаратная громкость: ${dac.hardwareVolume}, обратная связь: ${dac.feedback}, пропусков: ${dac.underruns}")
+            appendLine("Без изменений (полная громкость): ${dac.untouched}, обратная связь: ${dac.feedback}, пропусков: ${dac.underruns}")
         }
         if (usb.problem.isNotEmpty()) appendLine("Проблема: ${usb.problem}")
         bluetooth?.let { appendLine("Bluetooth: ${it.device}, ${it.codec ?: "кодек не виден"}") }
@@ -156,8 +159,10 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
                     headlineContent = { Text("Прямой вывод") },
                     supportingContent = {
                         Text(
-                            "Свой драйвер забирает ЦАП у Android: файл идёт с родной частотой и всеми битами " +
-                                "(FLAC до 24 бит, MP3). Если регулятор ЦАПа работает, звук не меняется совсем (bit-perfect)"
+                            "Пока играет музыка, свой драйвер забирает ЦАП у Android: файл идёт с родной частотой " +
+                                "и всеми битами (FLAC до 24 бит, MP3). На паузе ЦАП сразу возвращается Android, и звонки, " +
+                                "видео и другие приложения звучат в тех же наушниках. Громкость плеер меняет сам, " +
+                                "цифрово (с дизером); настройки ЦАПа не трогаются"
                         )
                     },
                     trailingContent = { Switch(checked = prefs.usbDirect, onCheckedChange = ::setDirect) },
@@ -171,7 +176,7 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
             Column(Modifier.padding(horizontal = 24.dp)) {
                 Text(
                     "${preview ?: prefs.maxVolumePercent}% · при прямом выводе вся шкала громкости " +
-                        "растягивается до этого потолка",
+                        "растягивается до этого потолка. На 100% звук идёт без изменений (bit-perfect)",
                 )
                 BigSlider(
                     (prefs.maxVolumePercent - 10) / 90f,

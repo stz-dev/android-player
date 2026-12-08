@@ -161,4 +161,25 @@ class Settings(context: Context) {
     var lastPositionMs: Long
         get() = store.getLong("lastPositionMs", 0)
         set(value) = store.edit().putLong("lastPositionMs", value).apply()
+
+    /** The queue of the last session, as track ids in play order. */
+    var queueIds: List<Long>
+        get() = ids("queueIds")
+        set(value) = store.edit().putString("queueIds", value.joinToString(",")).apply()
+
+    /** The queue's order before it was shuffled, to return to. */
+    var originalOrder: List<Long>
+        get() = ids("originalOrder")
+        set(value) = store.edit().putString("originalOrder", value.joinToString(",")).apply()
+
+    var shuffle: Boolean
+        get() = store.getBoolean("shuffle", false)
+        set(value) = store.edit().putBoolean("shuffle", value).apply()
+
+    var repeatMode: Int
+        get() = store.getInt("repeatMode", 0)
+        set(value) = store.edit().putInt("repeatMode", value).apply()
+
+    private fun ids(key: String): List<Long> =
+        store.getString(key, "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }
 }

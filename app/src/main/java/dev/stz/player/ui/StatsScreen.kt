@@ -88,7 +88,7 @@ fun StatsScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> Un
         val lossless = played.filter { it.first.isLossless }.map { (track, stat) ->
             val tags = model.tags(track)
             val name = tags.bitsPerSample?.let { bits ->
-                "$bits бит" + (tags.sampleRateHz?.let { " / ${it / 1000.0} кГц" } ?: "")
+                "$bits бит" + (tags.sampleRateHz?.let { " / ${khz(it)}" } ?: "")
             }
             name to stat.listenedMs
         }
