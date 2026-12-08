@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.FilledTonalIconButton
-import dev.chrisbanes.haze.HazeInputScale
-import dev.chrisbanes.haze.ExperimentalHazeApi
 import androidx.compose.ui.graphics.luminance
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -66,8 +64,7 @@ import dev.chrisbanes.haze.rememberHazeState
 val LocalBlur = staticCompositionLocalOf { 28 }
 
 /** Real backdrop blur of whatever is registered in [state]. */
-@OptIn(ExperimentalHazeApi::class)
-fun Modifier.frosted(state: HazeState, density: Float = 0.55f): Modifier = composed {
+fun Modifier.frosted(state: HazeState, density: Float = 0.74f): Modifier = composed {
     val color = MaterialTheme.colorScheme.surfaceContainer
     val blur = LocalBlur.current
     hazeEffect(state) {
@@ -75,8 +72,8 @@ fun Modifier.frosted(state: HazeState, density: Float = 0.55f): Modifier = compo
         backgroundColor = color
         // Without blur the panel has to be almost opaque to stay readable.
         tints = listOf(HazeTint(color.copy(alpha = if (blur == 0) 0.96f else density)))
-        noiseFactor = 0.08f
-        inputScale = HazeInputScale.Fixed(0.5f)
+        // Grain, and a half-size copy of what is behind, both showed as light specks.
+        noiseFactor = 0f
     }
 }
 
@@ -142,7 +139,7 @@ fun OverlayHost(overlay: Overlay, haze: HazeState) {
                         .heightIn(max = 560.dp)
                         .softShadow(32.dp, blur = 28.dp, offsetY = 10.dp, alpha = 0.4f)
                         .clip(RoundedCornerShape(32.dp))
-                        .frosted(haze, density = 0.74f)
+                        .frosted(haze, density = 0.86f)
                         // Swallows taps so that they do not reach the scrim.
                         .clickable(remember { MutableInteractionSource() }, null) {}
                         .verticalScroll(rememberScrollState())

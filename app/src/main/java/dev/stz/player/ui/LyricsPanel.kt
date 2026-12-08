@@ -1,5 +1,18 @@
 package dev.stz.player.ui
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.layout.ContentScale
+import kotlin.math.abs
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.animation.core.animateFloatAsState
@@ -32,7 +45,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,38 +75,47 @@ fun LyricsPanel(model: PlayerViewModel, track: Track?) {
         Size.LARGE -> 32.sp
     }
     val align = if (prefs.lyricsCentered) TextAlign.Center else TextAlign.Start
-    val pane = Modifier.fillMaxSize().glassPane(28, shadow = false)
     val lyrics = shown?.lyrics
-    when {
-        lyrics == null -> Box(pane.padding(24.dp), contentAlignment = Alignment.Center) {
-            Text(
-                shown?.note ?: "Ищу текст…",
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.titleMedium,
-            )
+    val cover = rememberSoftCover(track)
+    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)).background(Color(0xFF202020))) {
+        if (cover != null) {
+            Image(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.High)
         }
-        lyrics.synced -> SyncedLyrics(model, lyrics.lines, size, align, pane)
-        else -> Column(pane.verticalScroll(rememberScrollState()).padding(24.dp)) {
-            Text(
-                lyrics.plain.orEmpty(),
-                Modifier.fillMaxWidth(),
-                fontSize = size * 0.75f,
-                lineHeight = size * 1.15f,
-                fontWeight = FontWeight.Medium,
-                textAlign = align,
-            )
-            Text(
-                listOf("Без отметок времени", shown?.note.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · "),
-                Modifier.fillMaxWidth().padding(top = 20.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = align,
-            )
+        // Dimmed enough for white words even over a light cover.
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)))
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
+            when {
+                lyrics == null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        shown?.note ?: "Ищу текст…",
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                lyrics.synced -> SyncedLyrics(model, lyrics.lines, size, align, Modifier.fillMaxSize())
+                else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
+                    Text(
+                        lyrics.plain.orEmpty(),
+                        Modifier.fillMaxWidth(),
+                        fontSize = size * 0.75f,
+                        lineHeight = size * 1.15f,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = align,
+                    )
+                    Text(
+                        listOf("Без отметок времени", shown?.note.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · "),
+                        Modifier.fillMaxWidth().padding(top = 20.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.7f),
+                        textAlign = align,
+                    )
+                }
+            }
         }
     }
 }
 
-/** The sung line is bright and a little larger; the list follows it unless the user scrolls. */
+/** The sung line is sharp; the further a line is from it, the more blurred and faint. */
 @Composable
 private fun SyncedLyrics(
     model: PlayerViewModel,
@@ -137,8 +158,24 @@ private fun SyncedLyrics(
             contentPadding = PaddingValues(horizontal = 22.dp, vertical = maxHeight / 3),
         ) {
             itemsIndexed(lines) { index, line ->
-                val current = index == active
-                val strength by animateFloatAsState(if (current) 1f else 0f, tween(350), label = "line")
+                val distance = if (active < 0) index + 1 else abs(index - active)
+                // While the user scrolls, everything is sharp so that it can be read.
+                val blur by animateDpAsState(
+                    if (!following) 0.dp else (distance * 1.8f).coerceAtMost(6f).dp,
+                    tween(450),
+                    label = "blur",
+                )
+                val strength by animateFloatAsState(
+                    when {
+                        distance == 0 -> 1f
+                        !following -> 0.6f
+                        distance == 1 -> 0.55f
+                        distance == 2 -> 0.42f
+                        else -> 0.32f
+                    },
+                    tween(450),
+                    label = "line",
+                )
                 Text(
                     line.text.ifEmpty { "♪" },
                     Modifier
@@ -147,17 +184,12 @@ private fun SyncedLyrics(
                             following = true
                             model.seekTo(line.timeMs)
                         }
-                        .padding(vertical = 9.dp)
-                        .graphicsLayer {
-                            alpha = 0.4f + 0.6f * strength
-                            val scale = 0.92f + 0.08f * strength
-                            scaleX = scale
-                            scaleY = scale
-                            transformOrigin = TransformOrigin(if (align == TextAlign.Center) 0.5f else 0f, 0.5f)
-                        },
-                    color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        .blur(blur, BlurredEdgeTreatment.Unbounded)
+                        .padding(vertical = 14.dp)
+                        .graphicsLayer { alpha = strength },
+                    color = Color.White,
                     fontSize = size,
-                    lineHeight = size * 1.25f,
+                    lineHeight = size * 1.22f,
                     fontWeight = FontWeight.Bold,
                     textAlign = align,
                 )

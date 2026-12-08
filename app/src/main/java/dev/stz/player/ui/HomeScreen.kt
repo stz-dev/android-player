@@ -72,7 +72,7 @@ fun HomeScreen(
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Artwork(track, Modifier.size(96.dp), 22.dp, ART_MEDIUM, lift = 12.dp)
+                    SongArtwork(track, Modifier.size(96.dp), 22.dp, ART_MEDIUM, lift = 12.dp)
                     Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
                         Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
                         Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)

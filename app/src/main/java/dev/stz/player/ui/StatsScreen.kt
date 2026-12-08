@@ -140,7 +140,7 @@ fun StatsScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> Un
                     track.title,
                     "${track.artist} · раз: ${stat.plays}",
                     Modifier.segment(index, topTracks.size),
-                    leading = { Artwork(track, Modifier.size(48.dp), 12.dp) },
+                    leading = { SongArtwork(track, Modifier.size(48.dp), 12.dp) },
                     trailing = { Text(duration(stat.listenedMs), style = MaterialTheme.typography.labelLarge) },
                 )
             }
@@ -253,7 +253,7 @@ private fun Week(days: Map<Long, Long>) {
 
 private data class Top(val track: Track, val title: String, val subtitle: String)
 
-/** Up to three covers side by side; artists get the wavy outline. */
+/** Up to three covers side by side. */
 @Composable
 private fun TopRow(items: List<Top>, artist: Boolean) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -269,7 +269,6 @@ private fun TopRow(items: List<Top>, artist: Boolean) {
                         Modifier.fillMaxWidth().aspectRatio(1f),
                         18.dp,
                         ART_MEDIUM,
-                        outlineShape = if (artist) artistShape else null,
                     )
                     val align = if (artist) TextAlign.Center else TextAlign.Start
                     Text(

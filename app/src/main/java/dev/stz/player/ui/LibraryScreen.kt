@@ -282,7 +282,7 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
                         Modifier.segment(index, groups.size) { group = name },
                         leading = {
                             if (tab == LibraryTab.FOLDERS) LinkIcon(Icons.Rounded.Folder)
-                            else Artwork(songs.first(), Modifier.size(48.dp), 12.dp)
+                            else SongArtwork(songs.first(), Modifier.size(48.dp), 12.dp)
                         },
                         trailing = { Chevron() },
                     )

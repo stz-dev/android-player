@@ -325,15 +325,21 @@ private fun VolumeRow(model: PlayerViewModel) {
     }
 }
 
-/** The cover of the current track, softened and dimmed. */
+/** The cover blurred once on a tiny copy and stretched: no per-frame blur of a whole screen. */
 @Composable
-fun Backdrop(track: Track?, player: Boolean) {
+fun rememberSoftCover(track: Track?): ImageBitmap? {
     val context = LocalContext.current
-    // Blurred once on a tiny copy and stretched: no per-frame blur on the whole screen.
     val soft by produceState<ImageBitmap?>(null, track?.id) {
         value = track?.let { loadArtwork(context, it) }
             ?.let { withContext(Dispatchers.Default) { soften(it).asImageBitmap() } }
     }
+    return soft
+}
+
+/** The cover of the current track, softened and dimmed. */
+@Composable
+fun Backdrop(track: Track?, player: Boolean) {
+    val soft = rememberSoftCover(track)
     Crossfade(soft, Modifier.fillMaxSize(), tween(600), label = "backdrop") { image ->
         if (image != null) {
             Image(
@@ -365,26 +371,33 @@ private fun adjustDim(dim: Float, strength: Int): Float =
     if (strength <= 50) dim + (1 - dim) * (50 - strength) / 50f
     else dim * (1 - 0.3f * (strength - 50) / 50f)
 
-/** A black record with the cover as its label; it turns while the music plays. */
+/** An angle that grows while [running] and stays where it is otherwise. */
 @Composable
-private fun Record(track: Track?, playing: Boolean) {
-    var angle by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(playing) {
-        if (!playing) return@LaunchedEffect
+private fun rememberSpin(running: Boolean, degreesPerSecond: Float): () -> Float {
+    val angle = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
         var last = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->
-                angle = (angle + (now - last) / 1e9f * 40f) % 360f
+                angle.floatValue = (angle.floatValue + (now - last) / 1e9f * degreesPerSecond) % 360f
                 last = now
             }
         }
     }
+    return remember { { angle.floatValue } }
+}
+
+/** A black record with the cover as its label; it turns while the music plays. */
+@Composable
+private fun Record(track: Track?, playing: Boolean) {
+    val angle = rememberSpin(playing, degreesPerSecond = 40f)
     Box(
         Modifier
             .aspectRatio(1f)
             .softShadow(1000.dp, blur = 28.dp, offsetY = 9.dp, alpha = 0.34f)
             // The angle is read only by the layer, so turning never recomposes anything.
-            .graphicsLayer { rotationZ = angle },
+            .graphicsLayer { rotationZ = angle() },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
@@ -438,6 +451,8 @@ private fun SwipeableArtwork(model: PlayerViewModel, track: Track?, playing: Boo
     val offset = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val scale by animateFloatAsState(if (playing) 1f else 0.9f, spring(dampingRatio = 0.6f), label = "cover")
+    // Kept outside the track animation, so a new song goes on from the same angle.
+    val spin = rememberSpin(playing && LocalPrefs.current.artShape.isCurved, degreesPerSecond = 12f)
     Box(
         Modifier
             .padding(vertical = 8.dp)
@@ -477,6 +492,7 @@ private fun SwipeableArtwork(model: PlayerViewModel, track: Track?, playing: Boo
                     ART_LARGE,
                     lift = 28.dp,
                     outlineShape = if (plain) null else outline,
+                    spin = spin,
                 )
             }
         }

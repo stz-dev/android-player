@@ -62,6 +62,7 @@ data class Prefs(
     val backdrop: Int = 50,
     val corners: Int = 100,
     val artShape: ArtShape = ArtShape.ROUNDED,
+    val listShape: ArtShape = ArtShape.ROUNDED,
     val seekStyle: SeekStyle = SeekStyle.WAVE,
     val showVolume: Boolean = true,
     val showFormat: Boolean = true,
@@ -116,6 +117,7 @@ class Settings(context: Context) : UsbDacPreferences {
             backdrop = store.getInt("backdrop", d.backdrop),
             corners = store.getInt("corners", d.corners),
             artShape = stored("artShape", d.artShape),
+            listShape = stored("listShape", d.listShape),
             seekStyle = stored("seekStyle", d.seekStyle),
             showVolume = store.getBoolean("showVolume", d.showVolume),
             showFormat = store.getBoolean("showFormat", d.showFormat),
@@ -152,6 +154,7 @@ class Settings(context: Context) : UsbDacPreferences {
             .putInt("backdrop", new.backdrop)
             .putInt("corners", new.corners)
             .putInt("artShape", new.artShape.ordinal)
+            .putInt("listShape", new.listShape.ordinal)
             .putInt("seekStyle", new.seekStyle.ordinal)
             .putBoolean("showVolume", new.showVolume)
             .putBoolean("showFormat", new.showFormat)

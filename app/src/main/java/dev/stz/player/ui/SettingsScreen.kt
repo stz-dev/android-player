@@ -65,7 +65,7 @@ fun SettingsScreen(model: PlayerViewModel, padding: PaddingValues, onOpen: (SubP
         )
         item { Column(Modifier.padding(top = 14.dp)) {} }
         group(
-            { link(SubPage.APPEARANCE, Icons.Rounded.Palette, "Внешний вид", "Тема, цвета, фон, формы") },
+            { link(SubPage.APPEARANCE, Icons.Rounded.Palette, "Внешний вид", "Тема, цвета, фон, обложки в списках") },
             { link(SubPage.PLAYER, Icons.Rounded.Smartphone, "Экран плеера", "Обложка, линия песни, кнопки") },
             { link(SubPage.TEXT, Icons.Rounded.Lyrics, "Текст и субтитры", "Шрифт, списки, тексты песен") },
         )
@@ -98,6 +98,15 @@ fun AppearanceScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () 
                 { SliderRow("Оттенок", prefs.customHue, 0..359, "°") { settings.update { copy(customHue = it) } } }
             } else {
                 null
+            },
+        )
+        item { GroupTitle("Обложки песен") }
+        group(
+            {
+                // A record does not read at list size, so it is offered only for the player.
+                Choice("Форма в библиотеке и списках", ArtShape.entries - ArtShape.VINYL, prefs.listShape, { it.label }) {
+                    settings.update { copy(listShape = it) }
+                }
             },
         )
         item { GroupTitle("Фон и блоки") }

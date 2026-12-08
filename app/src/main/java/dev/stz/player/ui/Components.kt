@@ -1,5 +1,6 @@
 package dev.stz.player.ui
 
+import dev.stz.player.ArtShape
 import androidx.compose.ui.graphics.Shape
 import dev.stz.player.SeekStyle
 import dev.stz.player.Size as Step
@@ -128,6 +129,8 @@ fun Artwork(
     lift: Dp = 0.dp,
     /** An outline other than a rounded square, such as a wavy circle. */
     outlineShape: Shape? = null,
+    /** Turn of that outline in degrees, read while drawing. */
+    spin: () -> Float = { 0f },
 ) {
     val context = LocalContext.current
     val bitmap by produceState(track?.let { artCache.get(ArtKey(it.albumId, pixels)) }, track?.id, pixels) {
@@ -138,15 +141,20 @@ fun Artwork(
     val outline = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color.White else Color.Black
     val shadow = when {
         lift <= 0.dp -> Modifier
-        outlineShape != null -> Modifier.shapeShadow(outlineShape, blur = lift, offsetY = lift / 3, alpha = 0.4f)
+        outlineShape != null -> Modifier.shapeShadow(outlineShape, blur = lift, offsetY = lift / 3, alpha = 0.4f, angle = spin)
         else -> Modifier.softShadow(corner, blur = lift, offsetY = lift / 3, alpha = 0.34f)
     }
     Box(
         modifier
             .then(shadow)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-            .border(1.dp, outline.copy(alpha = 0.1f), shape),
+            .then(
+                if (outlineShape != null) {
+                    Modifier.shapeCut(outlineShape, outline.copy(alpha = 0.1f), spin)
+                } else {
+                    Modifier.clip(shape).border(1.dp, outline.copy(alpha = 0.1f), shape)
+                }
+            )
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
         contentAlignment = Alignment.Center,
     ) {
         val image = bitmap
@@ -156,6 +164,26 @@ fun Artwork(
             Icon(Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+/** The cover of a song in a list, in the outline chosen for lists. */
+@Composable
+fun SongArtwork(
+    track: Track?,
+    modifier: Modifier,
+    corner: Dp,
+    pixels: Int = ART_SMALL,
+    lift: Dp = 0.dp,
+) {
+    val chosen = LocalPrefs.current.listShape
+    Artwork(
+        track,
+        modifier,
+        if (chosen == ArtShape.SQUARE) 4.dp else corner,
+        pixels,
+        lift,
+        outlineShape = if (chosen.isCurved) coverShape(chosen, corner) else null,
+    )
 }
 
 /** "16-bit" for lossless files, "320k" for lossy ones. */
@@ -198,7 +226,7 @@ fun TrackRow(
             .padding(start = 14.dp, end = 6.dp, top = space, bottom = space),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(track, Modifier.size(art), 12.dp)
+        SongArtwork(track, Modifier.size(art), 12.dp)
         Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
             Text(
                 track.title,
@@ -229,13 +257,15 @@ fun TrackCard(model: PlayerViewModel, track: Track, active: Boolean, playlistId:
             .combinedClickable(onClick = onClick, onLongClick = { overlay.show { TrackMenu(model, track, playlistId) } }),
     ) {
         Box {
-            Artwork(track, Modifier.fillMaxWidth().aspectRatio(1f), 22.dp * (LocalPrefs.current.corners / 100f), ART_MEDIUM, lift = 10.dp)
+            SongArtwork(track, Modifier.fillMaxWidth().aspectRatio(1f), 22.dp * (LocalPrefs.current.corners / 100f), ART_MEDIUM, lift = 10.dp)
             val badge = qualityBadge(model, track)
             if (badge.isNotEmpty()) {
                 Text(
                     badge,
                     // White on a dark plate: readable on any cover in both themes.
                     Modifier
+                        // A curved cover has no corner to hold the label.
+                        .align(if (LocalPrefs.current.listShape.isCurved) Alignment.BottomCenter else Alignment.TopStart)
                         .padding(8.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color.Black.copy(alpha = 0.62f))
