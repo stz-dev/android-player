@@ -1,8 +1,8 @@
 package dev.stz.player
 
 import android.app.Application
-import org.ostrichbat2k.usbdac.UsbAudioManager
-import org.ostrichbat2k.usbdac.UsbAudioManagerImpl
+import dev.stz.usbdac.UsbAudioManager
+import dev.stz.usbdac.UsbAudioManagerImpl
 
 class PlayerApp : Application() {
     lateinit var settings: Settings

@@ -1,8 +1,4 @@
-# The USB driver calls into native code and caches descriptors with Room; keep it whole.
--keep class org.ostrichbat2k.usbdac.** { *; }
--keepclasseswithmembernames class * {
-    native <methods>;
-}
+# The USB driver (module usbdac) brings its own keep rules.
 
 # The FFmpeg decoder is called from native code by name.
 -keep class androidx.media3.decoder.ffmpeg.** { *; }

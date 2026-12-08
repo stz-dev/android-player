@@ -73,7 +73,7 @@ dependencies {
     implementation("dev.chrisbanes.haze:haze:1.7.3")
     implementation("androidx.palette:palette:1.0.0")
     testImplementation("junit:junit:4.13.2")
-    implementation("com.github.ostrichbat2k:libusbdac:v0.3.0")
+    implementation(project(":usbdac"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")

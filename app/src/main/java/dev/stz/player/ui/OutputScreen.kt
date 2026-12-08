@@ -35,7 +35,7 @@ import androidx.compose.ui.unit.dp
 import dev.stz.player.OutputMode
 import dev.stz.player.playback.OutputStatus
 import dev.stz.player.playback.SystemBitPerfect
-import org.ostrichbat2k.usbdac.UsbAudioManager
+import dev.stz.usbdac.UsbAudioManager
 import kotlin.math.roundToInt
 
 /** One honest line about the output path of the current track. */

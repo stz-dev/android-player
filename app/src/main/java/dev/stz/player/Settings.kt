@@ -4,7 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import org.ostrichbat2k.usbdac.UsbDacPreferences
+import dev.stz.usbdac.UsbDacPreferences
 import java.util.concurrent.CopyOnWriteArraySet
 
 enum class OutputMode { STANDARD, SYSTEM_BIT_PERFECT, USB_DRIVER }

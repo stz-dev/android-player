@@ -3,7 +3,7 @@ package dev.stz.player.playback
 import java.nio.ByteBuffer
 import android.media.AudioTrack
 import androidx.media3.common.ForwardingPlayer
-import org.ostrichbat2k.usbdac.UsbAudioManager
+import dev.stz.usbdac.UsbAudioManager
 import androidx.media3.session.DefaultMediaNotificationProvider
 import dev.stz.player.R
 import android.app.PendingIntent
@@ -52,7 +52,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.ostrichbat2k.usbdac.streaming.RoutingAudioSink
+import dev.stz.usbdac.streaming.RoutingAudioSink
 
 private const val FADE_MS = 2_000f
 private const val TRACK_PAUSE_MS = 2_000L
@@ -108,6 +108,12 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun onDevicesChanged() {
+        // The driver takes the DAC away from Android and gives it back itself; that is no new
+        // device, and rebuilding the output for it only broke into the music.
+        if (app.settings.prefs.outputMode == OutputMode.USB_DRIVER) {
+            PlaybackLog.add("устройства изменились: выход не трогаю, ЦАП у драйвера")
+            return
+        }
         val rate = targetRate()
         if (app.settings.prefs.outputMode == OutputMode.SYSTEM_BIT_PERFECT || rate != resampleRate) restartOutput("устройства")
         resampleRate = rate
