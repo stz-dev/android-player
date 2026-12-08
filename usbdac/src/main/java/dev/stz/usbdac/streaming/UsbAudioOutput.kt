@@ -516,7 +516,9 @@ class UsbAudioOutput(
         val masterRange = UsbAudioController.getVolumeRange(session, channel = 0)
         val masterCap =
             UsbAudioController.capToMaxPercent(masterRange?.second ?: 0, masterRange, usbSettings.maxVolumePercent)
-        if (masterVolume != null && masterRange != null && masterVolume > masterCap) {
+        if (masterVolume != null && masterRange != null && masterVolume > masterCap &&
+            !masterIsHarmless(masterVolume)
+        ) {
             L.e(
                 "UsbAudioOutput: refusing to stream -- master volume=$masterVolume exceeds the " +
                     "${usbSettings.maxVolumePercent}% safety cap (=$masterCap) of range=$masterRange")
@@ -535,6 +537,39 @@ class UsbAudioOutput(
 
         hasConfiguredHardware = true
         return true
+    }
+
+    /**
+     * Changed for Lucen: some UAC 1.0 devices report a range for the master channel but ignore
+     * writes to it, so it reads back 0 dB however often it is set, and the check above refused
+     * every stream: no sound at all. The loudness is still limited when the master channel adds
+     * no gain (at or below 0 dB) and every single channel reads back within the limit; then the
+     * stream may go. One more write to the master channel is tried first.
+     */
+    private fun masterIsHarmless(masterVolume: Int): Boolean {
+        val masterRange = UsbAudioController.getVolumeRange(session, channel = 0)
+        val target =
+            UsbAudioController.capToMaxPercent(
+                usbSettings.volumeDb ?: UsbAudioController.defaultVolumeTarget(masterRange),
+                masterRange,
+                usbSettings.maxVolumePercent)
+        UsbAudioController.setVolume(session, value = target, channel = 0)
+        val again = UsbAudioController.getVolume(session, channel = 0) ?: masterVolume
+        val masterCap =
+            UsbAudioController.capToMaxPercent(masterRange?.second ?: 0, masterRange, usbSettings.maxVolumePercent)
+        if (again <= masterCap) return true
+        if (again > 0) return false
+        val perChannel =
+            (1..channels).map { channel ->
+                val range = UsbAudioController.getVolumeRange(session, channel) ?: return false
+                val volume = UsbAudioController.getVolume(session, channel) ?: return false
+                volume to UsbAudioController.capToMaxPercent(range.second, range, usbSettings.maxVolumePercent)
+            }
+        val limited = perChannel.all { (volume, cap) -> volume <= cap }
+        L.w(
+            "UsbAudioOutput: master volume stays at $again (no effect on this device); " +
+                "channels $perChannel -> ${if (limited) "streaming" else "refusing"}")
+        return limited
     }
 
     /**

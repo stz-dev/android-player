@@ -108,7 +108,17 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
         appendLine(systemInfo)
         appendLine("--- USB-драйвер")
         devices.forEach { appendLine("${it.displayName}, доступ: ${if (it.hasPermission) "есть" else "нет"}") }
-        log.take(40).forEach { appendLine(it) }
+        // Moving the slider writes dozens of volume lines; one of each kind is enough.
+        val volume = Regex("User set volume|STREAM_MUSIC changed")
+        var shown = 0
+        var lastVolume = ""
+        for (line in log) {
+            val kind = volume.find(line)?.value
+            if (kind != null && kind == lastVolume) continue
+            lastVolume = kind.orEmpty()
+            appendLine(line)
+            if (++shown == 60) break
+        }
     }
 
     fun select(option: OutputMode) {

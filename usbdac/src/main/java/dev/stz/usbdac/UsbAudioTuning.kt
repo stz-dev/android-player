@@ -82,7 +82,7 @@ internal object UsbAudioTuning {
     const val SUPPORTED_SAMPLE_RATE_HZ = 48000
 
     /** How many most-recent lines [UsbDiagnosticLog] keeps before evicting the oldest. */
-    const val LOG_CAPACITY = 50
+    const val LOG_CAPACITY = 200
 
     // AudioManager.VOLUME_CHANGED_ACTION/EXTRA_VOLUME_STREAM_TYPE: long-standing, widely used
     // broadcast and extra, but not actually part of the public SDK stub (hence not referenceable

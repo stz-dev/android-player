@@ -19,6 +19,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -505,6 +506,9 @@ class PlaybackService : MediaSessionService() {
 
         override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) =
             PlaybackLog.add("ошибка вывода: ${audioSinkError.message}")
+
+        override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: PlaybackException) =
+            PlaybackLog.add("ошибка плеера: ${error.errorCodeName} ${error.cause?.message.orEmpty().take(200)}")
     }
 
     /** What the notification, headset buttons and the app talk to. */
