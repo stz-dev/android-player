@@ -21,8 +21,21 @@ import dev.stz.player.library.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Asks the system to delete a file; the system shows its own confirmation. */
-val LocalDelete = staticCompositionLocalOf<(Track) -> Unit> { error("No delete handler") }
+/** Asks the system to delete files; the system shows its own confirmation. */
+val LocalDelete = staticCompositionLocalOf<(List<Track>) -> Unit> { error("No delete handler") }
+
+fun shareTracks(context: Context, tracks: List<Track>) {
+    val first = tracks.firstOrNull() ?: return
+    if (tracks.size == 1) return shareTrack(context, first)
+    val send = Intent(Intent.ACTION_SEND_MULTIPLE)
+        .setType("audio/*")
+        .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(tracks.map { it.uri }))
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    send.clipData = ClipData.newRawUri(null, first.uri).apply {
+        tracks.drop(1).forEach { addItem(ClipData.Item(it.uri)) }
+    }
+    context.startActivity(Intent.createChooser(send, "Поделиться"))
+}
 
 fun shareTrack(context: Context, track: Track) {
     val send = Intent(Intent.ACTION_SEND)

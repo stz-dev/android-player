@@ -56,6 +56,11 @@ data class Prefs(
     val grid: Boolean = true,
     val sort: SortOrder = SortOrder.LATEST,
     val hiRes: Boolean = false,
+    /** The player's own sample rate conversion, chosen for each kind of output. */
+    val resamplePhone: Boolean = false,
+    val resampleBluetooth: Boolean = false,
+    val resampleUsb: Boolean = false,
+    val fadeOnPause: Boolean = false,
     val onlineLyrics: Boolean = true,
     val customHue: Int = 200,
     val amoled: Boolean = false,
@@ -111,6 +116,10 @@ class Settings(context: Context) : UsbDacPreferences {
             grid = store.getBoolean("grid", d.grid),
             sort = stored("sort", d.sort),
             hiRes = store.getBoolean("hiRes", d.hiRes),
+            resamplePhone = store.getBoolean("resamplePhone", d.resamplePhone),
+            resampleBluetooth = store.getBoolean("resampleBluetooth", d.resampleBluetooth),
+            resampleUsb = store.getBoolean("resampleUsb", d.resampleUsb),
+            fadeOnPause = store.getBoolean("fadeOnPause", d.fadeOnPause),
             onlineLyrics = store.getBoolean("onlineLyrics", d.onlineLyrics),
             customHue = store.getInt("customHue", d.customHue),
             amoled = store.getBoolean("amoled", d.amoled),
@@ -148,6 +157,10 @@ class Settings(context: Context) : UsbDacPreferences {
             .putBoolean("grid", new.grid)
             .putInt("sort", new.sort.ordinal)
             .putBoolean("hiRes", new.hiRes)
+            .putBoolean("resamplePhone", new.resamplePhone)
+            .putBoolean("resampleBluetooth", new.resampleBluetooth)
+            .putBoolean("resampleUsb", new.resampleUsb)
+            .putBoolean("fadeOnPause", new.fadeOnPause)
             .putBoolean("onlineLyrics", new.onlineLyrics)
             .putInt("customHue", new.customHue)
             .putBoolean("amoled", new.amoled)

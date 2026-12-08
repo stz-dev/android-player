@@ -41,19 +41,25 @@ class UserData(context: Context) {
         copy(favorites = if (trackId in favorites) favorites - trackId else favorites + trackId)
     }
 
-    fun createPlaylist(name: String, firstTrackId: Long? = null) = change {
-        copy(playlists = playlists + Playlist(System.currentTimeMillis(), name, listOfNotNull(firstTrackId)))
+    fun setFavorite(trackIds: List<Long>, favorite: Boolean) = change {
+        copy(favorites = if (favorite) favorites + trackIds else favorites - trackIds.toSet())
+    }
+
+    fun createPlaylist(name: String, trackIds: List<Long> = emptyList()) = change {
+        copy(playlists = playlists + Playlist(System.currentTimeMillis(), name, trackIds))
     }
 
     fun deletePlaylist(id: Long) = change { copy(playlists = playlists.filterNot { it.id == id }) }
 
     fun renamePlaylist(id: Long, name: String) = editPlaylist(id) { copy(name = name) }
 
-    fun addToPlaylist(id: Long, trackId: Long) = editPlaylist(id) {
-        if (trackId in trackIds) this else copy(trackIds = trackIds + trackId)
+    fun addToPlaylist(id: Long, added: List<Long>) = editPlaylist(id) {
+        copy(trackIds = (trackIds + added).distinct())
     }
 
-    fun removeFromPlaylist(id: Long, trackId: Long) = editPlaylist(id) { copy(trackIds = trackIds - trackId) }
+    fun removeFromPlaylist(id: Long, removed: List<Long>) = editPlaylist(id) {
+        copy(trackIds = trackIds - removed.toSet())
+    }
 
     private fun editPlaylist(id: Long, edit: Playlist.() -> Playlist) = change {
         copy(playlists = playlists.map { if (it.id == id) it.edit() else it })

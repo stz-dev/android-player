@@ -201,6 +201,11 @@ fun PlaybackScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () ->
         item { GroupTitle("Треки") }
         group(
             {
+                SwitchRow("Затухание на паузе", "Плавно стихает и плавно возвращается", prefs.fadeOnPause) {
+                    settings.update { copy(fadeOnPause = it) }
+                }
+            },
+            {
                 SwitchRow("Продолжать с места остановки", null, prefs.restorePosition) {
                     settings.update { copy(restorePosition = it) }
                 }
@@ -211,7 +216,7 @@ fun PlaybackScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () ->
                 }
                 if (prefs.transition == Transition.FADE) {
                     Text(
-                        "Затухание работает только в обычном режиме вывода",
+                        "Затухание не действует, когда звук идёт напрямую на ЦАП",
                         Modifier.padding(horizontal = 18.dp),
                         style = MaterialTheme.typography.bodyMedium,
                     )

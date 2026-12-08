@@ -176,9 +176,9 @@ fun GlassScreen(
                 }
             }
         } else {
-            val bar = if (collapsed) Modifier.frosted(haze) else Modifier
+            // Always there: on a short page the list never scrolls far enough to call for it.
             Row(
-                Modifier.fillMaxWidth().then(bar).statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().frosted(haze).statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FilledTonalIconButton(onBack, Modifier.size(48.dp)) {

@@ -1,5 +1,6 @@
 package dev.stz.player.ui
 
+import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
@@ -45,8 +46,11 @@ fun HomeScreen(
     tracks: List<Track>,
     state: PlayerUiState,
     padding: PaddingValues,
+    onFavorites: () -> Unit,
     onOpen: (SubPage) -> Unit,
 ) {
+    val selection = LocalSelection.current
+    SideEffect { selection.all = emptyList() }
     val user by model.app.userData.flow.collectAsState()
     val greeting = when (LocalTime.now().hour) {
         in 5..11 -> "Доброе утро"
@@ -93,9 +97,7 @@ fun HomeScreen(
                     Shortcut("Перемешать всё", Icons.Rounded.Shuffle, Modifier.weight(1f), blockShape(true, false, true, false)) {
                         model.shuffleAll()
                     }
-                    Shortcut("Избранное: ${favorites.size}", Icons.Rounded.Favorite, Modifier.weight(1f), blockShape(true, false, false, true)) {
-                        if (favorites.isNotEmpty()) model.play(favorites, 0)
-                    }
+                    Shortcut("Избранное: ${favorites.size}", Icons.Rounded.Favorite, Modifier.weight(1f), blockShape(true, false, false, true), onFavorites)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     Shortcut("Вывод на ЦАП", Icons.Rounded.GraphicEq, Modifier.weight(1f), blockShape(false, true, true, false)) {

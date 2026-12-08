@@ -1,5 +1,7 @@
 package dev.stz.player.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -61,12 +63,12 @@ import dev.chrisbanes.haze.rememberHazeState
 import dev.stz.player.SortOrder
 import dev.stz.player.library.Track
 
-private enum class LibraryTab(val label: String) {
-    SONGS("Песни"), ALBUMS("Альбомы"), ARTISTS("Исполнители"), FOLDERS("Папки"), PLAYLISTS("Плейлисты")
+enum class LibraryTab(val label: String) {
+    SONGS("Песни"), FAVORITES("Избранное"), ALBUMS("Альбомы"), ARTISTS("Исполнители"), FOLDERS("Папки"), PLAYLISTS("Плейлисты")
 }
 
 private enum class QualityFilter(val label: String) {
-    ALL("Все"), LOSSLESS("Lossless"), LOSSY("Сжатые"), FAVORITES("Избранное")
+    ALL("Все"), LOSSLESS("Lossless"), LOSSY("Сжатые")
 }
 
 private fun LazyGridScope.wide(content: @Composable () -> Unit) {
@@ -74,37 +76,38 @@ private fun LazyGridScope.wide(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiState, padding: PaddingValues) {
+fun LibraryScreen(
+    model: PlayerViewModel,
+    tracks: List<Track>,
+    state: PlayerUiState,
+    padding: PaddingValues,
+    tab: LibraryTab,
+    onTab: (LibraryTab) -> Unit,
+) {
     val user by model.app.userData.flow.collectAsState()
     val prefs by model.app.settings.flow.collectAsState()
     val overlay = LocalOverlay.current
+    val selection = LocalSelection.current
 
     var query by rememberSaveable { mutableStateOf("") }
-    var tab by rememberSaveable { mutableStateOf(LibraryTab.SONGS) }
     var filter by rememberSaveable { mutableStateOf(QualityFilter.ALL) }
     // Name of the opened album, artist or folder, or the id of the opened playlist.
-    var group by rememberSaveable { mutableStateOf<String?>(null) }
-    BackHandler(group != null) { group = null }
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
+    val group = opened.takeIf { tab != LibraryTab.SONGS && tab != LibraryTab.FAVORITES }
+    BackHandler(group != null) { opened = null }
+    LaunchedEffect(opened) { selection.clear() }
 
     // Filtering and sorting only when their inputs change, not on every redraw.
-    val found = remember(tracks, query, filter, user.favorites) {
-        tracks.filter {
-            query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true)
-        }.filter {
-            when (filter) {
-                QualityFilter.ALL -> true
-                QualityFilter.LOSSLESS -> it.isLossless
-                QualityFilter.LOSSY -> !it.isLossless
-                QualityFilter.FAVORITES -> it.id in user.favorites
-            }
+    val matching = remember(tracks, filter) {
+        when (filter) {
+            QualityFilter.ALL -> tracks
+            QualityFilter.LOSSLESS -> tracks.filter { it.isLossless }
+            QualityFilter.LOSSY -> tracks.filter { !it.isLossless }
         }
     }
-    val sorted = remember(found, prefs.sort) {
-        when (prefs.sort) {
-            SortOrder.LATEST -> found.sortedByDescending { it.addedAt }
-            SortOrder.TITLE -> found.sortedBy { it.title.lowercase() }
-            SortOrder.ARTIST -> found.sortedBy { it.artist.lowercase() }
-            SortOrder.DURATION -> found.sortedByDescending { it.durationMs }
+    val found = remember(matching, query) {
+        if (query.isBlank()) matching else matching.filter {
+            it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true)
         }
     }
     val keyOf: (Track) -> String = {
@@ -115,17 +118,35 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
         }
     }
     val playlist = if (tab == LibraryTab.PLAYLISTS) user.playlists.firstOrNull { it.id.toString() == group } else null
-    val shown = remember(found, sorted, playlist, group, tab) {
-        when {
-            playlist != null -> {
-                val byId = found.associateBy { it.id }
-                playlist.trackIds.mapNotNull { byId[it] }
-            }
+
+    /** The songs of the opened place, taken from [base], in the order they are listed. */
+    fun arrange(base: List<Track>): List<Track> {
+        if (playlist != null) {
+            val byId = base.associateBy { it.id }
+            return playlist.trackIds.mapNotNull { byId[it] }
+        }
+        val sorted = when (prefs.sort) {
+            SortOrder.LATEST -> base.sortedByDescending { it.addedAt }
+            SortOrder.TITLE -> base.sortedBy { it.title.lowercase() }
+            SortOrder.ARTIST -> base.sortedBy { it.artist.lowercase() }
+            SortOrder.DURATION -> base.sortedByDescending { it.durationMs }
+        }
+        return when {
+            tab == LibraryTab.FAVORITES -> sorted.filter { it.id in user.favorites }
             group != null -> sorted.filter { keyOf(it) == group }
             else -> sorted
         }
     }
-    val showTracks = tab == LibraryTab.SONGS || (group != null && (tab != LibraryTab.PLAYLISTS || playlist != null))
+    val shown = remember(found, playlist, group, tab, prefs.sort, user.favorites) { arrange(found) }
+
+    // A search only helps to find a song; what plays on is the whole list it belongs to.
+    fun playFrom(track: Track) {
+        val queue = if (query.isBlank()) shown else arrange(matching)
+        model.play(queue, queue.indexOfFirst { it.id == track.id })
+    }
+
+    val showTracks = tab == LibraryTab.SONGS || tab == LibraryTab.FAVORITES ||
+        (group != null && (tab != LibraryTab.PLAYLISTS || playlist != null))
     val groups = remember(found, tab, showTracks) {
         if (showTracks || tab == LibraryTab.PLAYLISTS) {
             emptyList()
@@ -133,6 +154,9 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
             found.groupBy(keyOf).toSortedMap(String.CASE_INSENSITIVE_ORDER).entries.toList()
         }
     }
+    // Playlists may still name files that are gone.
+    val present = remember(tracks) { tracks.mapTo(HashSet()) { it.id } }
+    SideEffect { selection.all = if (showTracks) shown else emptyList() }
 
     val haze = rememberHazeState()
     val gridState = rememberLazyGridState()
@@ -167,7 +191,11 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(LibraryTab.entries) {
-                        FilterChip(selected = tab == it, onClick = { tab = it; group = null }, label = { Text(it.label) })
+                        FilterChip(
+                            selected = tab == it,
+                            onClick = { onTab(it); opened = null },
+                            label = { Text(it.label) },
+                        )
                     }
                 }
             }
@@ -187,13 +215,13 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
                         when {
                             playlist != null -> "‹ ${playlist.name}"
                             group != null -> "‹ $group"
-                            else -> "Песен: ${found.size}"
+                            else -> "Песен: ${if (showTracks) shown.size else found.size}"
                         },
-                        Modifier.weight(1f).clickable(enabled = group != null) { group = null }.padding(8.dp),
+                        Modifier.weight(1f).clickable(enabled = group != null) { opened = null }.padding(8.dp),
                         style = MaterialTheme.typography.titleMedium,
                     )
                     IconButton(model::scan) { Icon(Icons.Rounded.Refresh, "Обновить") }
-                    IconButton({ model.shuffleAll(if (showTracks) shown else sorted) }) {
+                    IconButton({ model.shuffleAll(shown) }) {
                         Icon(Icons.Rounded.Shuffle, "Перемешать")
                     }
                     IconButton({
@@ -229,13 +257,29 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
                                 SectionTitle("Удалить «${playlist.name}»?")
                                 MenuRow(null, "Да, удалить") {
                                     model.app.userData.deletePlaylist(playlist.id)
-                                    group = null
+                                    opened = null
                                     overlay.close()
                                 }
                                 MenuRow(null, "Отмена") { overlay.close() }
                             }
                         }) { Text("Удалить") }
                     }
+                }
+            }
+
+            if (showTracks && shown.isEmpty()) {
+                wide {
+                    Text(
+                        when {
+                            query.isNotBlank() -> "Ничего не найдено"
+                            tab == LibraryTab.FAVORITES -> "Нажми на сердечко у песни, и она появится здесь"
+                            playlist != null -> "Плейлист пуст. Добавь песни через их меню"
+                            else -> "Песен нет"
+                        },
+                        Modifier.padding(horizontal = 24.dp, vertical = 32.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
@@ -246,9 +290,9 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
                     // Items glide to their new places when sorting or filtering.
                     Box(Modifier.animateItem()) {
                         if (prefs.grid) {
-                            TrackCard(model, track, active, playlist?.id) { model.play(shown, index) }
+                            TrackCard(model, track, active, playlist?.id) { playFrom(track) }
                         } else {
-                            TrackRow(model, track, active, playlist?.id, index, shown.size) { model.play(shown, index) }
+                            TrackRow(model, track, active, playlist?.id, index, shown.size) { playFrom(track) }
                         }
                     }
                 }
@@ -267,8 +311,8 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
                     val item = user.playlists[index]
                     BlockRow(
                         item.name,
-                        "Песен: ${item.trackIds.size}",
-                        Modifier.segment(index, user.playlists.size) { group = item.id.toString() },
+                        "Песен: ${item.trackIds.count { it in present }}",
+                        Modifier.segment(index, user.playlists.size) { opened = item.id.toString() },
                         leading = { LinkIcon(Icons.AutoMirrored.Rounded.QueueMusic) },
                         trailing = { Chevron() },
                     )
@@ -279,7 +323,7 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
                     BlockRow(
                         name,
                         "Песен: ${songs.size}",
-                        Modifier.segment(index, groups.size) { group = name },
+                        Modifier.segment(index, groups.size) { opened = name },
                         leading = {
                             if (tab == LibraryTab.FOLDERS) LinkIcon(Icons.Rounded.Folder)
                             else SongArtwork(songs.first(), Modifier.size(48.dp), 12.dp)

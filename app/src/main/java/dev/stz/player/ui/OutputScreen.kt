@@ -1,5 +1,7 @@
 package dev.stz.player.ui
 
+import dev.stz.player.playback.Route
+import dev.stz.player.playback.currentRoute
 import androidx.compose.material3.Switch
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -84,6 +86,7 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
     var refresh by remember { mutableIntStateOf(0) }
     val mode = prefs.outputMode
     val status = outputLabel(model)
+    val route = remember(devices, refresh, mode) { currentRoute(context.getSystemService(AudioManager::class.java)) }
     val playing by OutputStatus.flow.collectAsState()
     val systemInfo = remember(mode, devices, refresh) { SystemBitPerfect(context).describeSupport() }
     val dacName = devices.firstOrNull()?.displayName ?: remember(devices, refresh) {
@@ -139,7 +142,44 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
                 }
             }
         }
-        item { SectionTitle("Режим вывода") }
+        item { SectionTitle("Свой ресемплер") }
+        item {
+            Text(
+                "Плеер сам пересчитывает частоту под телефон вместо Android. Включается отдельно " +
+                    "для каждого вывода. Сравни на слух: при первом включении убавь громкость.",
+                Modifier.padding(start = 24.dp, end = 24.dp, bottom = 10.dp),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        items(Route.entries.size) { index ->
+            val option = Route.entries[index]
+            val checked = when (option) {
+                Route.PHONE -> prefs.resamplePhone
+                Route.BLUETOOTH -> prefs.resampleBluetooth
+                Route.USB -> prefs.resampleUsb
+            }
+            fun set(value: Boolean) = model.app.settings.update {
+                when (option) {
+                    Route.PHONE -> copy(resamplePhone = value)
+                    Route.BLUETOOTH -> copy(resampleBluetooth = value)
+                    Route.USB -> copy(resampleUsb = value)
+                }
+            }
+            val how = when (option) {
+                Route.PHONE -> "Режим вывода: обычный"
+                Route.BLUETOOTH -> "Режим вывода: обычный. Кодек выбирается в настройках телефона"
+                Route.USB -> "Только в обычном режиме ЦАПа"
+            }
+            Column(Modifier.segment(index, Route.entries.size) { set(!checked) }) {
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    headlineContent = { Text(if (option == route) "${option.label} · сейчас" else option.label) },
+                    supportingContent = { Text(how) },
+                    trailingContent = { Switch(checked = checked, onCheckedChange = ::set) },
+                )
+            }
+        }
+        item { SectionTitle("Режим вывода для USB ЦАПа") }
         items(OutputMode.entries.size) { index ->
             val option = OutputMode.entries[index]
             Column(Modifier.segment(index, OutputMode.entries.size) { select(option) }) {
@@ -177,7 +217,7 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     headlineContent = { Text("24 бита для FLAC (проверка)") },
-                    supportingContent = { Text("Свой декодер FFmpeg. Не действует в системном bit-perfect") },
+                    supportingContent = { Text("Свой декодер FFmpeg. Не действует в системном bit-perfect; ресемплер на такие FLAC не действует") },
                     trailingContent = { Switch(checked = prefs.hiRes, onCheckedChange = { toggle() }) },
                 )
             }

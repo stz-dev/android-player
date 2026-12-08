@@ -141,6 +141,10 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var sub by rememberSaveable { mutableStateOf<SubPage?>(null) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
+    var libraryTab by rememberSaveable { mutableStateOf(LibraryTab.SONGS) }
+    val selection = remember { Selection() }
+    // Picked songs belong to the list they were picked in.
+    LaunchedEffect(page, sub, libraryTab, playerOpen) { selection.clear() }
     val barHaze = rememberHazeState()
     val dialogHaze = rememberHazeState()
     // Keeps scroll positions and search text of the screens while moving between them.
@@ -153,21 +157,23 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
     val covered = player.currentState && player.targetState && player.isIdle && !pulled
 
     // Deleting a file goes through a system dialog that must be started from the activity.
-    var deleting by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deleting by rememberSaveable { mutableStateOf<LongArray?>(null) }
     val confirmDelete = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
-        val id = deleting
-        if (it.resultCode == Activity.RESULT_OK && id != null) model.forget(id)
+        val ids = deleting
+        if (it.resultCode == Activity.RESULT_OK && ids != null) model.forget(ids.toSet())
         deleting = null
     }
-    val delete: (Track) -> Unit = remember(context, confirmDelete) {
-        { track ->
-            deleting = track.id
-            val request = MediaStore.createDeleteRequest(context.contentResolver, listOf(track.uri))
-            confirmDelete.launch(IntentSenderRequest.Builder(request.intentSender).build())
+    val delete: (List<Track>) -> Unit = remember(context, confirmDelete) {
+        { tracks ->
+            if (tracks.isNotEmpty()) {
+                deleting = tracks.map { it.id }.toLongArray()
+                val request = MediaStore.createDeleteRequest(context.contentResolver, tracks.map { it.uri })
+                confirmDelete.launch(IntentSenderRequest.Builder(request.intentSender).build())
+            }
         }
     }
 
-    CompositionLocalProvider(LocalDelete provides delete) {
+    CompositionLocalProvider(LocalDelete provides delete, LocalSelection provides selection) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box {
             // Everything a dialog may blur.
@@ -225,8 +231,14 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
                                         SubPage.PLAYBACK -> PlaybackScreen(model, padding, back)
                                         SubPage.LIBRARY -> LibrarySettingsScreen(model, padding, { sub = SubPage.FOLDERS }, back)
                                         null -> when (shownPage) {
-                                            Page.HOME -> HomeScreen(model, tracks, state, padding) { sub = it }
-                                            Page.LIBRARY -> LibraryScreen(model, tracks, state, padding)
+                                            Page.HOME -> HomeScreen(
+                                                model, tracks, state, padding,
+                                                onFavorites = {
+                                                    libraryTab = LibraryTab.FAVORITES
+                                                    page = Page.LIBRARY
+                                                },
+                                            ) { sub = it }
+                                            Page.LIBRARY -> LibraryScreen(model, tracks, state, padding, libraryTab) { libraryTab = it }
                                             Page.SETTINGS -> SettingsScreen(model, padding) { sub = it }
                                         }
                                     }
@@ -243,6 +255,7 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
                     NowPlayingScreen(model, state, onPulled = { pulled = it }) { playerOpen = false }
                 }
             }
+            SelectionBar(model, selection, dialogHaze)
             OverlayHost(overlay, dialogHaze)
         }
     }

@@ -60,7 +60,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -105,8 +104,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.stz.player.library.Track
-import dev.stz.player.playback.Sleep
-import dev.stz.player.playback.SleepTimer
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -131,6 +128,18 @@ fun NowPlayingScreen(
     LaunchedEffect(pulled) { onPulled(pulled) }
 
     BackHandler { if (panel != Panel.NONE) panel = Panel.NONE else onClose() }
+
+    // The covers on both sides are read ahead, so a new song does not start with a blank square.
+    val queue by model.queue.collectAsState()
+    val context = LocalContext.current
+    LaunchedEffect(state.queueIndex, queue) {
+        listOf(state.queueIndex + 1, state.queueIndex - 1)
+            .mapNotNull { queue.getOrNull(it) }
+            .forEach { loadArtwork(context, it, ART_LARGE) }
+    }
+    // The format is unknown for a moment between songs; keeping the last one stops the layout jumping.
+    val format = remember { arrayOf("") }
+    if (state.format.isNotEmpty()) format[0] = state.format
 
     Surface(
         Modifier
@@ -222,7 +231,7 @@ fun NowPlayingScreen(
                         Modifier.padding(top = 6.dp).glassPane(22).padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        if (state.format.isNotEmpty()) Text(state.format, style = MaterialTheme.typography.labelLarge)
+                        if (format[0].isNotEmpty()) Text(format[0], style = MaterialTheme.typography.labelLarge)
                         Text(outputLabel(model), style = MaterialTheme.typography.labelSmall)
                     }
                 }
@@ -232,7 +241,6 @@ fun NowPlayingScreen(
 
                 AnimatedVisibility(panel == Panel.NONE && prefs.showVolume) { VolumeRow(model) }
 
-                val sleep by SleepTimer.flow.collectAsState()
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -247,9 +255,6 @@ fun NowPlayingScreen(
                         state.repeatMode != 0,
                         model::cycleRepeat,
                     )
-                    Toggle(Icons.Rounded.Bedtime, "Таймер сна", sleep != null) {
-                        overlay.show { SleepMenu() }
-                    }
                     Toggle(Icons.AutoMirrored.Rounded.QueueMusic, "Очередь", panel == Panel.QUEUE) {
                         panel = if (panel == Panel.QUEUE) Panel.NONE else Panel.QUEUE
                     }
@@ -573,38 +578,6 @@ private fun QueuePanel(model: PlayerViewModel, state: PlayerUiState) {
                     }
                 },
             )
-        }
-    }
-}
-
-@Composable
-private fun SleepMenu() {
-    val overlay = LocalOverlay.current
-    val sleep by SleepTimer.flow.collectAsState()
-    SectionTitle(
-        when (val s = sleep) {
-            null -> "Таймер сна"
-            Sleep.EndOfTrack -> "Остановлюсь после этого трека"
-            is Sleep.At -> {
-                val left = s.deadlineMs - android.os.SystemClock.elapsedRealtime()
-                "Остановлюсь через ${(left / 60_000) + 1} мин"
-            }
-        }
-    )
-    listOf(15, 30, 45, 60).forEach { minutes ->
-        MenuRow(Icons.Rounded.Bedtime, "Через $minutes минут") {
-            SleepTimer.inMinutes(minutes)
-            overlay.close()
-        }
-    }
-    MenuRow(Icons.Rounded.Bedtime, "После этого трека") {
-        SleepTimer.flow.value = Sleep.EndOfTrack
-        overlay.close()
-    }
-    if (sleep != null) {
-        MenuRow(Icons.Rounded.Close, "Выключить таймер") {
-            SleepTimer.flow.value = null
-            overlay.close()
         }
     }
 }

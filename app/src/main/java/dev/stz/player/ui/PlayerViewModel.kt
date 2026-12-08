@@ -1,5 +1,6 @@
 package dev.stz.player.ui
 
+import kotlin.math.roundToInt
 import dev.stz.player.library.Lyrics
 import dev.stz.player.library.OnlineLyrics
 import dev.stz.player.library.parseLyrics
@@ -115,11 +116,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Called after a file was deleted from the phone. */
-    fun forget(id: Long) {
+    /** Called after files were deleted from the phone. */
+    fun forget(ids: Set<Long>) {
         controller?.let { player ->
             for (index in player.mediaItemCount - 1 downTo 0) {
-                if (player.getMediaItemAt(index).mediaId == id.toString()) player.removeMediaItem(index)
+                if (player.getMediaItemAt(index).mediaId.toLongOrNull() in ids) player.removeMediaItem(index)
             }
         }
         scan()
@@ -229,6 +230,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         } else if (player.isPlaying) {
             player.pause()
         } else {
+            // After the last song the player waits at its end; start the queue again.
+            if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition(0)
             player.prepare()
             player.play()
         }
@@ -271,15 +274,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         refresh()
     }
 
-    fun playNext(track: Track) {
+    fun playNext(list: List<Track>) {
         val player = controller ?: return
-        if (player.mediaItemCount == 0) load(listOf(track), 0, 0)
-        else player.addMediaItem(player.currentMediaItemIndex + 1, track.toMediaItem())
+        if (list.isEmpty()) return
+        if (player.mediaItemCount == 0) load(list, 0, 0)
+        else player.addMediaItems(player.currentMediaItemIndex + 1, list.map { it.toMediaItem() })
     }
 
-    fun addToQueue(track: Track) {
+    fun addToQueue(list: List<Track>) {
         val player = controller ?: return
-        if (player.mediaItemCount == 0) load(listOf(track), 0, 0) else player.addMediaItem(track.toMediaItem())
+        if (list.isEmpty()) return
+        if (player.mediaItemCount == 0) load(list, 0, 0) else player.addMediaItems(list.map { it.toMediaItem() })
     }
 
     fun jumpTo(index: Int) {
@@ -299,7 +304,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setVolume(fraction: Float) {
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (fraction * max).toInt(), 0)
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (fraction * max).roundToInt(), 0)
         refresh()
     }
 

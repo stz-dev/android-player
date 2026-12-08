@@ -1,5 +1,7 @@
 package dev.stz.player.ui
 
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import dev.stz.player.ArtShape
 import androidx.compose.ui.graphics.Shape
 import dev.stz.player.SeekStyle
@@ -213,6 +215,8 @@ fun TrackRow(
     onClick: () -> Unit,
 ) {
     val overlay = LocalOverlay.current
+    val selection = LocalSelection.current
+    val picked = track.id in selection.ids
     val menu = { overlay.show { TrackMenu(model, track, playlistId) } }
     val (art, space) = when (LocalPrefs.current.listDensity) {
         Step.SMALL -> 42.dp to 4.dp
@@ -222,7 +226,11 @@ fun TrackRow(
     Row(
         Modifier
             .segment(index, count)
-            .combinedClickable(onClick = onClick, onLongClick = menu)
+            .background(if (picked) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
+            .combinedClickable(
+                onClick = { if (selection.active) selection.toggle(track.id) else onClick() },
+                onLongClick = { selection.toggle(track.id, playlistId) },
+            )
             .padding(start = 14.dp, end = 6.dp, top = space, bottom = space),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -244,17 +252,26 @@ fun TrackRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        IconButton(menu) { Icon(Icons.Rounded.MoreVert, "Действия") }
+        if (selection.active) {
+            PickMark(picked, Modifier.padding(12.dp))
+        } else {
+            IconButton(menu) { Icon(Icons.Rounded.MoreVert, "Действия") }
+        }
     }
 }
 
 @Composable
 fun TrackCard(model: PlayerViewModel, track: Track, active: Boolean, playlistId: Long? = null, onClick: () -> Unit) {
     val overlay = LocalOverlay.current
+    val selection = LocalSelection.current
+    val picked = track.id in selection.ids
     Column(
         Modifier
             .padding(6.dp)
-            .combinedClickable(onClick = onClick, onLongClick = { overlay.show { TrackMenu(model, track, playlistId) } }),
+            .combinedClickable(
+                onClick = { if (selection.active) selection.toggle(track.id) else onClick() },
+                onLongClick = { selection.toggle(track.id, playlistId) },
+            ),
     ) {
         Box {
             SongArtwork(track, Modifier.fillMaxWidth().aspectRatio(1f), 22.dp * (LocalPrefs.current.corners / 100f), ART_MEDIUM, lift = 10.dp)
@@ -275,22 +292,48 @@ fun TrackCard(model: PlayerViewModel, track: Track, active: Boolean, playlistId:
                 )
             }
         }
-        Text(
-            track.title,
-            Modifier.padding(top = 6.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.titleSmall,
-            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            track.artist,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    track.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    track.artist,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (selection.active) {
+                PickMark(picked, Modifier.size(28.dp).padding(2.dp))
+            } else {
+                Icon(
+                    Icons.Rounded.MoreVert,
+                    "Действия",
+                    Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable { overlay.show { TrackMenu(model, track, playlistId) } }
+                        .padding(4.dp),
+                )
+            }
+        }
     }
+}
+
+@Composable
+private fun PickMark(picked: Boolean, modifier: Modifier) {
+    Icon(
+        if (picked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+        if (picked) "Выбрано" else "Не выбрано",
+        modifier,
+        tint = if (picked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
@@ -320,11 +363,11 @@ fun TrackMenu(model: PlayerViewModel, track: Track, playlistId: Long? = null) {
     val delete = LocalDelete.current
     SectionTitle(track.title)
     MenuRow(Icons.Rounded.SkipNext, "Играть следующим") {
-        model.playNext(track)
+        model.playNext(listOf(track))
         overlay.close()
     }
     MenuRow(Icons.AutoMirrored.Rounded.QueueMusic, "Добавить в очередь") {
-        model.addToQueue(track)
+        model.addToQueue(listOf(track))
         overlay.close()
     }
     MenuRow(
@@ -335,7 +378,7 @@ fun TrackMenu(model: PlayerViewModel, track: Track, playlistId: Long? = null) {
         overlay.close()
     }
     MenuRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Добавить в плейлист") {
-        overlay.show { PlaylistPicker(model, track) }
+        overlay.show { PlaylistPicker(model, listOf(track)) }
     }
     MenuRow(Icons.Rounded.Info, "О файле") {
         overlay.show { FileInfo(model, track) }
@@ -346,30 +389,32 @@ fun TrackMenu(model: PlayerViewModel, track: Track, playlistId: Long? = null) {
     }
     MenuRow(Icons.Rounded.Delete, "Удалить с телефона") {
         overlay.close()
-        delete(track)
+        delete(listOf(track))
     }
     if (playlistId != null) {
         MenuRow(null, "Убрать из этого плейлиста") {
-            model.app.userData.removeFromPlaylist(playlistId, track.id)
+            model.app.userData.removeFromPlaylist(playlistId, listOf(track.id))
             overlay.close()
         }
     }
 }
 
 @Composable
-private fun PlaylistPicker(model: PlayerViewModel, track: Track) {
+fun PlaylistPicker(model: PlayerViewModel, tracks: List<Track>, onAdded: () -> Unit = {}) {
     val overlay = LocalOverlay.current
     val user by model.app.userData.flow.collectAsState()
     SectionTitle("В какой плейлист?")
     user.playlists.forEach { playlist ->
         MenuRow(Icons.AutoMirrored.Rounded.QueueMusic, playlist.name) {
-            model.app.userData.addToPlaylist(playlist.id, track.id)
+            model.app.userData.addToPlaylist(playlist.id, tracks.map { it.id })
             overlay.close()
+            onAdded()
         }
     }
     NameForm("Новый плейлист", "", "Создать и добавить") {
-        model.app.userData.createPlaylist(it, track.id)
+        model.app.userData.createPlaylist(it, tracks.map { track -> track.id })
         overlay.close()
+        onAdded()
     }
 }
 

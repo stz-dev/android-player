@@ -1,17 +1,19 @@
 package dev.stz.player.ui
 
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.layout.ContentScale
 import kotlin.math.abs
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -76,13 +78,28 @@ fun LyricsPanel(model: PlayerViewModel, track: Track?) {
     }
     val align = if (prefs.lyricsCentered) TextAlign.Center else TextAlign.Start
     val lyrics = shown?.lyrics
-    val cover = rememberSoftCover(track)
-    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)).background(Color(0xFF202020))) {
-        if (cover != null) {
-            Image(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.High)
-        }
-        // Dimmed enough for white words even over a light cover.
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)))
+    // Darker over a light screen, so that white words stay readable.
+    val dim = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) 0.5f else 0.64f
+    Box(
+        Modifier
+            .fillMaxSize()
+            .bleed(24.dp)
+            // Both the dimming and the words fade out at the top and the bottom.
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.16f to Color.Black,
+                        0.84f to Color.Black,
+                        1f to Color.Transparent,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+            .background(Color.Black.copy(alpha = dim)),
+    ) {
         CompositionLocalProvider(LocalContentColor provides Color.White) {
             when {
                 lyrics == null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -93,7 +110,7 @@ fun LyricsPanel(model: PlayerViewModel, track: Track?) {
                     )
                 }
                 lyrics.synced -> SyncedLyrics(model, lyrics.lines, size, align, Modifier.fillMaxSize())
-                else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
+                else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 72.dp)) {
                     Text(
                         lyrics.plain.orEmpty(),
                         Modifier.fillMaxWidth(),
@@ -113,6 +130,14 @@ fun LyricsPanel(model: PlayerViewModel, track: Track?) {
             }
         }
     }
+}
+
+/** Reaches past the side margins of the screen, so that no edge of the dimming shows. */
+private fun Modifier.bleed(side: Dp): Modifier = layout { measurable, constraints ->
+    val extra = side.roundToPx()
+    val width = constraints.maxWidth + extra * 2
+    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-extra, 0) }
 }
 
 /** The sung line is sharp; the further a line is from it, the more blurred and faint. */
@@ -155,7 +180,7 @@ private fun SyncedLyrics(
         LazyColumn(
             Modifier.fillMaxSize(),
             state = list,
-            contentPadding = PaddingValues(horizontal = 22.dp, vertical = maxHeight / 3),
+            contentPadding = PaddingValues(horizontal = 28.dp, vertical = maxHeight / 3),
         ) {
             itemsIndexed(lines) { index, line ->
                 val distance = if (active < 0) index + 1 else abs(index - active)
