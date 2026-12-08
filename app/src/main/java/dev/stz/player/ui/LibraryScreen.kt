@@ -31,7 +31,6 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
@@ -41,8 +40,6 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -251,7 +248,7 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
                         if (prefs.grid) {
                             TrackCard(model, track, active, playlist?.id) { model.play(shown, index) }
                         } else {
-                            TrackRow(model, track, active, playlist?.id) { model.play(shown, index) }
+                            TrackRow(model, track, active, playlist?.id, index, shown.size) { model.play(shown, index) }
                         }
                     }
                 }
@@ -268,27 +265,26 @@ fun LibraryScreen(model: PlayerViewModel, tracks: List<Track>, state: PlayerUiSt
                 }
                 items(user.playlists.size, span = { GridItemSpan(maxLineSpan) }) { index ->
                     val item = user.playlists[index]
-                    ListItem(
-                        modifier = Modifier.clickable { group = item.id.toString() },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        leadingContent = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.size(40.dp)) },
-                        headlineContent = { Text(item.name) },
-                        supportingContent = { Text("Песен: ${item.trackIds.size}") },
-                        trailingContent = { Icon(Icons.Rounded.MoreVert, null) },
+                    BlockRow(
+                        item.name,
+                        "Песен: ${item.trackIds.size}",
+                        Modifier.segment(index, user.playlists.size) { group = item.id.toString() },
+                        leading = { LinkIcon(Icons.AutoMirrored.Rounded.QueueMusic) },
+                        trailing = { Chevron() },
                     )
                 }
             } else {
                 items(groups.size, span = { GridItemSpan(maxLineSpan) }) { index ->
                     val (name, songs) = groups[index]
-                    ListItem(
-                        modifier = Modifier.clickable { group = name },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        leadingContent = {
-                            if (tab == LibraryTab.FOLDERS) Icon(Icons.Rounded.Folder, null, Modifier.size(40.dp))
-                            else Artwork(songs.first(), Modifier.size(52.dp), 12.dp)
+                    BlockRow(
+                        name,
+                        "Песен: ${songs.size}",
+                        Modifier.segment(index, groups.size) { group = name },
+                        leading = {
+                            if (tab == LibraryTab.FOLDERS) LinkIcon(Icons.Rounded.Folder)
+                            else Artwork(songs.first(), Modifier.size(48.dp), 12.dp)
                         },
-                        headlineContent = { Text(name) },
-                        supportingContent = { Text("Песен: ${songs.size}") },
+                        trailing = { Chevron() },
                     )
                 }
             }

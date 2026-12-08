@@ -1,5 +1,6 @@
 package dev.stz.player.ui
 
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.withFrameNanos
@@ -265,7 +266,7 @@ private fun SongLine(model: PlayerViewModel, playing: Boolean) {
     val duration = progress.durationMs.coerceAtLeast(1)
     var preview by remember { mutableStateOf<Float?>(null) }
     WavySeekBar(
-        progress.positionMs.toFloat() / duration,
+        smoothPosition(model, playing),
         playing,
         onChange = { preview = it },
         onDone = {
@@ -277,6 +278,35 @@ private fun SongLine(model: PlayerViewModel, playing: Boolean) {
         Text(formatTime(preview?.let { (it * duration).toLong() } ?: progress.positionMs))
         Text(formatTime(progress.durationMs))
     }
+}
+
+/**
+ * The position is asked for four times a second. Between two answers it is carried on by the
+ * frame clock, so the thumb glides instead of stepping. Read only while drawing.
+ */
+@Composable
+private fun smoothPosition(model: PlayerViewModel, playing: Boolean): () -> Float {
+    val progress = model.progress.collectAsState()
+    val shown = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(playing) {
+        fun fraction(positionMs: Long) = positionMs.toFloat() / progress.value.durationMs.coerceAtLeast(1)
+        if (!playing) {
+            snapshotFlow { progress.value }.collect { shown.floatValue = fraction(it.positionMs) }
+        }
+        var anchor = -1L
+        var anchoredAt = 0L
+        while (true) {
+            withFrameNanos { now ->
+                val position = progress.value.positionMs
+                if (position != anchor) {
+                    anchor = position
+                    anchoredAt = now
+                }
+                shown.floatValue = fraction(position + ((now - anchoredAt) / 1_000_000).coerceIn(0, 400))
+            }
+        }
+    }
+    return remember { { shown.floatValue } }
 }
 
 @Composable
@@ -434,15 +464,20 @@ private fun SwipeableArtwork(model: PlayerViewModel, track: Track?, playing: Boo
             label = "track",
         ) {
             val prefs = LocalPrefs.current
-            val corner = when (prefs.artShape) {
-                ArtShape.ROUNDED -> 48.dp * (prefs.corners / 100f)
-                ArtShape.SQUARE -> 4.dp
-                ArtShape.CIRCLE, ArtShape.VINYL -> 1000.dp
-            }
+            val rounded = 48.dp * (prefs.corners / 100f)
             if (prefs.artShape == ArtShape.VINYL) {
                 Record(it, playing)
             } else {
-                Artwork(it, Modifier.aspectRatio(1f), corner, ART_LARGE, lift = 28.dp)
+                val outline = coverShape(prefs.artShape, rounded)
+                val plain = prefs.artShape == ArtShape.ROUNDED || prefs.artShape == ArtShape.SQUARE
+                Artwork(
+                    it,
+                    Modifier.aspectRatio(1f),
+                    if (prefs.artShape == ArtShape.SQUARE) 4.dp else rounded,
+                    ART_LARGE,
+                    lift = 28.dp,
+                    outlineShape = if (plain) null else outline,
+                )
             }
         }
     }
@@ -490,11 +525,11 @@ private fun Toggle(icon: ImageVector, label: String, on: Boolean, onClick: () ->
 private fun QueuePanel(model: PlayerViewModel, state: PlayerUiState) {
     val queue by model.queue.collectAsState()
     val list = rememberLazyListState(initialFirstVisibleItemIndex = state.queueIndex.coerceAtLeast(0))
-    LazyColumn(Modifier.fillMaxSize().glassPane(28, shadow = false), state = list) {
+    LazyColumn(Modifier.fillMaxSize(), state = list) {
         items(queue.size) { index ->
             val track = queue[index]
             ListItem(
-                modifier = Modifier.clickable { model.jumpTo(index) },
+                modifier = Modifier.segment(index, queue.size) { model.jumpTo(index) },
                 colors = ListItemDefaults.colors(containerColor = ComposeColor.Transparent),
                 headlineContent = {
                     Text(

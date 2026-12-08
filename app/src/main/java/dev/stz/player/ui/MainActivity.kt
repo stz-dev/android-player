@@ -1,5 +1,6 @@
 package dev.stz.player.ui
 
+import dev.stz.player.ArtShape
 import android.app.Activity
 import android.provider.MediaStore
 import androidx.activity.result.IntentSenderRequest
@@ -192,15 +193,19 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
                                 Button(onClick = { ask.launch(permission) }) { Text("Разрешить") }
                             }
                         } else {
-                            val back = { sub = null }
-                            BackHandler(sub != null) { sub = null }
+                            val back = { sub = sub?.parent }
+                            BackHandler(sub != null) { back() }
                             AnimatedContent(
                                 targetState = page to sub,
                                 transitionSpec = {
                                     val (fromPage, fromSub) = initialState
                                     val (toPage, toSub) = targetState
                                     // Going deeper or to a tab on the right moves forward.
-                                    val forward = if (fromPage == toPage) fromSub == null else toPage > fromPage
+                                    val forward = if (fromPage != toPage) {
+                                        toPage > fromPage
+                                    } else {
+                                        depth(toSub) > depth(fromSub)
+                                    }
                                     val sign = if (forward) 1 else -1
                                     (slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { sign * it / 5 } +
                                         fadeIn(tween(280, delayMillis = 70))) togetherWith
@@ -214,6 +219,11 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
                                         SubPage.OUTPUT -> OutputScreen(model, padding, back)
                                         SubPage.STATS -> StatsScreen(model, padding, back)
                                         SubPage.FOLDERS -> FoldersScreen(model, padding, back)
+                                        SubPage.APPEARANCE -> AppearanceScreen(model, padding, back)
+                                        SubPage.PLAYER -> PlayerSettingsScreen(model, padding, back)
+                                        SubPage.TEXT -> TextSettingsScreen(model, padding, back)
+                                        SubPage.PLAYBACK -> PlaybackScreen(model, padding, back)
+                                        SubPage.LIBRARY -> LibrarySettingsScreen(model, padding, { sub = SubPage.FOLDERS }, back)
                                         null -> when (shownPage) {
                                             Page.HOME -> HomeScreen(model, tracks, state, padding) { sub = it }
                                             Page.LIBRARY -> LibraryScreen(model, tracks, state, padding)
@@ -237,6 +247,12 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
         }
     }
     }
+}
+
+private fun depth(page: SubPage?) = when {
+    page == null -> 0
+    page.parent == null -> 1
+    else -> 2
 }
 
 @Composable
@@ -273,7 +289,15 @@ private fun BottomPanel(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Artwork(track, Modifier.size(52.dp), 14.dp, lift = 8.dp)
+                val shape = LocalPrefs.current.artShape
+                val plain = shape == ArtShape.ROUNDED || shape == ArtShape.SQUARE
+                Artwork(
+                    track,
+                    Modifier.size(52.dp),
+                    14.dp,
+                    lift = 8.dp,
+                    outlineShape = if (plain) null else coverShape(shape, 14.dp),
+                )
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                     Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)

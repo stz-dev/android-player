@@ -30,6 +30,9 @@ enum class ArtShape(val label: String) {
     SQUARE("Квадрат"),
     CIRCLE("Круг"),
     VINYL("Пластинка"),
+    WAVE("Волна"),
+    FLOWER("Цветок"),
+    SUN("Солнце"),
 }
 
 enum class SeekStyle(val label: String) { WAVE("Волна"), LINE("Прямая") }

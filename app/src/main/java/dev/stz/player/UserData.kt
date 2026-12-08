@@ -1,5 +1,6 @@
 package dev.stz.player
 
+import java.time.LocalDate
 import android.content.Context
 import android.util.AtomicFile
 import android.util.Log
@@ -21,6 +22,8 @@ data class UserState(
     val favorites: Set<Long> = emptySet(),
     val playlists: List<Playlist> = emptyList(),
     val stats: Map<Long, PlayStat> = emptyMap(),
+    /** Milliseconds listened per day, counted from the epoch. */
+    val days: Map<Long, Long> = emptyMap(),
 )
 
 /** Favourites, playlists and listening statistics, kept in one JSON file. Main thread only. */
@@ -31,6 +34,7 @@ class UserData(context: Context) {
     private var dirty = false
     // Listening counted since the last save; published in batches to spare the UI.
     private val pending = HashMap<Long, PlayStat>()
+    private val pendingDays = HashMap<Long, Long>()
     private val writer = Executors.newSingleThreadExecutor()
 
     fun toggleFavorite(trackId: Long) = change {
@@ -59,11 +63,14 @@ class UserData(context: Context) {
     fun addListening(trackId: Long, ms: Long, countPlay: Boolean) {
         val old = pending[trackId] ?: PlayStat()
         pending[trackId] = PlayStat(old.plays + if (countPlay) 1 else 0, old.listenedMs + ms)
+        val today = LocalDate.now().toEpochDay()
+        pendingDays[today] = (pendingDays[today] ?: 0) + ms
     }
 
     fun clearStats() {
         pending.clear()
-        change { copy(stats = emptyMap()) }
+        pendingDays.clear()
+        change { copy(stats = emptyMap(), days = emptyMap()) }
     }
 
     private fun publishPending() {
@@ -75,7 +82,10 @@ class UserData(context: Context) {
             stats[id] = PlayStat(old.plays + added.plays, old.listenedMs + added.listenedMs)
         }
         pending.clear()
-        _flow.value = state.copy(stats = stats)
+        val days = HashMap(state.days)
+        pendingDays.forEach { (day, ms) -> days[day] = (days[day] ?: 0) + ms }
+        pendingDays.clear()
+        _flow.value = state.copy(stats = stats, days = days)
         dirty = true
     }
 
@@ -102,6 +112,7 @@ class UserData(context: Context) {
             .put("stats", JSONArray(state.stats.map { (id, stat) ->
                 JSONObject().put("id", id).put("plays", stat.plays).put("ms", stat.listenedMs)
             }))
+            .put("days", JSONArray(state.days.map { (day, ms) -> JSONObject().put("day", day).put("ms", ms) }))
         try {
             val out = file.startWrite()
             try {
@@ -130,6 +141,9 @@ class UserData(context: Context) {
                 stats = json.getJSONArray("stats").objects().associate {
                     it.getLong("id") to PlayStat(it.getInt("plays"), it.getLong("ms"))
                 },
+                // Absent in data written by earlier builds.
+                days = json.optJSONArray("days")?.objects()?.associate { it.getLong("day") to it.getLong("ms") }
+                    .orEmpty(),
             )
         } catch (e: IOException) {
             Log.w("UserData", "Could not read", e)

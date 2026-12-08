@@ -1,5 +1,7 @@
 package dev.stz.player.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -119,7 +121,15 @@ private fun SyncedLyrics(
     BoxWithConstraints(modifier) {
         val height = constraints.maxHeight
         LaunchedEffect(active, following, height) {
-            if (following) list.animateScrollToItem(active.coerceAtLeast(0), -height / 3)
+            if (!following) return@LaunchedEffect
+            val target = active.coerceAtLeast(0)
+            val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
+            if (item != null) {
+                // The list starts a third of the height below the top, so offset 0 is the right place.
+                list.animateScrollBy(item.offset.toFloat(), tween(550, easing = FastOutSlowInEasing))
+            } else {
+                list.animateScrollToItem(target)
+            }
         }
         LazyColumn(
             Modifier.fillMaxSize(),

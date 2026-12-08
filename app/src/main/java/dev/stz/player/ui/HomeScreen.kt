@@ -1,5 +1,8 @@
 package dev.stz.player.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -65,10 +68,7 @@ fun HomeScreen(
             item {
                 Row(
                     Modifier
-                        .padding(horizontal = 16.dp)
-                        .fillMaxWidth()
-                        .glassPane(32)
-                        .clickable(onClick = model::togglePlay)
+                        .segment(0, 1, onClick = model::togglePlay)
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -88,16 +88,22 @@ fun HomeScreen(
         }
         item { SectionTitle("Быстрый доступ") }
         item {
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Shortcut("Перемешать всё", Icons.Rounded.Shuffle, Modifier.weight(1f)) { model.shuffleAll() }
-                    Shortcut("Избранное: ${favorites.size}", Icons.Rounded.Favorite, Modifier.weight(1f)) {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Shortcut("Перемешать всё", Icons.Rounded.Shuffle, Modifier.weight(1f), blockShape(true, false, true, false)) {
+                        model.shuffleAll()
+                    }
+                    Shortcut("Избранное: ${favorites.size}", Icons.Rounded.Favorite, Modifier.weight(1f), blockShape(true, false, false, true)) {
                         if (favorites.isNotEmpty()) model.play(favorites, 0)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Shortcut("Вывод на ЦАП", Icons.Rounded.GraphicEq, Modifier.weight(1f)) { onOpen(SubPage.OUTPUT) }
-                    Shortcut("Статистика", Icons.Rounded.BarChart, Modifier.weight(1f)) { onOpen(SubPage.STATS) }
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Shortcut("Вывод на ЦАП", Icons.Rounded.GraphicEq, Modifier.weight(1f), blockShape(false, true, true, false)) {
+                        onOpen(SubPage.OUTPUT)
+                    }
+                    Shortcut("Статистика", Icons.Rounded.BarChart, Modifier.weight(1f), blockShape(false, true, false, true)) {
+                        onOpen(SubPage.STATS)
+                    }
                 }
             }
         }
@@ -118,16 +124,16 @@ fun HomeScreen(
             val recent = tracks.take(8)
             items(recent.size) { index ->
                 val track = recent[index]
-                TrackRow(model, track, track.id == state.current?.id) { model.play(tracks, index) }
+                TrackRow(model, track, track.id == state.current?.id, index = index, count = recent.size) { model.play(tracks, index) }
             }
         }
     }
 }
 
 @Composable
-private fun Shortcut(title: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+private fun Shortcut(title: String, icon: ImageVector, modifier: Modifier, shape: Shape, onClick: () -> Unit) {
     Column(
-        modifier.height(120.dp).glassPane(32).clickable(onClick = onClick).padding(18.dp).fillMaxSize(),
+        modifier.height(112.dp).clip(shape).background(blockColor()).clickable(onClick = onClick).padding(18.dp).fillMaxSize(),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Icon(icon, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)

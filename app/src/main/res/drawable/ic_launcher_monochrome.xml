@@ -4,15 +4,21 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillAlpha="0.55"
-        android:fillColor="#FF000000"
-        android:fillType="evenOdd"
-        android:pathData="M23,49a23,23 0,1 0,46 0a23,23 0,1 0,-46 0z M39.5,49a6.5,6.5 0,1 0,13 0a6.5,6.5 0,1 0,-13 0z" />
-    <path
-        android:fillAlpha="0.4"
-        android:fillColor="#FF000000"
-        android:pathData="M39,59a23,23 0,1 0,46 0a23,23 0,1 0,-46 0z"
-        android:strokeColor="#FF000000"
-        android:strokeWidth="3" />
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.9" android:scaleY="0.9">
+        <!-- The record is lighter than the arm, so the arm reads where they cross. -->
+        <path
+            android:fillAlpha="0.5"
+            android:fillColor="#FF000000"
+            android:fillType="evenOdd"
+            android:pathData="M26,57a24,24 0,1 0,48 0a24,24 0,1 0,-48 0z M41,57a9,9 0,1 0,18 0a9,9 0,1 0,-18 0z M46.5,57a3.5,3.5 0,1 0,7 0a3.5,3.5 0,1 0,-7 0z" />
+        <path
+            android:pathData="M76,33L74,52L63,63"
+            android:strokeColor="#FF000000"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="4.5" />
+        <path
+            android:fillColor="#FF000000"
+            android:pathData="M69.5,33a6.5,6.5 0,1 0,13 0a6.5,6.5 0,1 0,-13 0z" />
+    </group>
 </vector>

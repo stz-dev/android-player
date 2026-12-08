@@ -142,7 +142,7 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
         item { SectionTitle("Режим вывода") }
         items(OutputMode.entries.size) { index ->
             val option = OutputMode.entries[index]
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).glassPane(24).clickable { select(option) }) {
+            Column(Modifier.segment(index, OutputMode.entries.size) { select(option) }) {
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { RadioButton(selected = mode == option, onClick = null) },
@@ -173,7 +173,7 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
                     }
                 }
             }
-            Column(Modifier.padding(horizontal = 16.dp).glassPane(24).clickable { toggle() }) {
+            Column(Modifier.segment(0, 1) { toggle() }) {
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     headlineContent = { Text("24 бита для FLAC (проверка)") },

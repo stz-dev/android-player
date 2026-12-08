@@ -112,15 +112,17 @@ private fun glide(target: ColorScheme): ColorScheme {
     LaunchedEffect(target) {
         val from = shown
         if (from === target) return@LaunchedEffect
+        // Each step redraws the app: wait until the cover has finished moving.
+        delay(360)
         for (step in 1..COLOR_STEPS) {
-            delay(60)
+            delay(40)
             shown = mix(from, target, step / COLOR_STEPS.toFloat())
         }
     }
     return shown
 }
 
-private const val COLOR_STEPS = 6
+private const val COLOR_STEPS = 8
 
 @Composable
 fun isDark(mode: ThemeMode): Boolean = when (mode) {

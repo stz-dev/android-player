@@ -1,5 +1,6 @@
 package dev.stz.player.ui
 
+import androidx.compose.ui.graphics.Shape
 import dev.stz.player.SeekStyle
 import dev.stz.player.Size as Step
 import androidx.compose.ui.graphics.luminance
@@ -125,18 +126,20 @@ fun Artwork(
     pixels: Int = ART_SMALL,
     /** Size of the shadow under the cover; 0 keeps it flat, as in long lists. */
     lift: Dp = 0.dp,
+    /** An outline other than a rounded square, such as a wavy circle. */
+    outlineShape: Shape? = null,
 ) {
     val context = LocalContext.current
     val bitmap by produceState(track?.let { artCache.get(ArtKey(it.albumId, pixels)) }, track?.id, pixels) {
         value = track?.let { loadArtwork(context, it, pixels) }
     }
-    val shape = RoundedCornerShape(corner)
+    val shape = outlineShape ?: RoundedCornerShape(corner)
     // A faint outline keeps a dark cover from melting into a dark screen.
     val outline = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color.White else Color.Black
-    val shadow = if (lift > 0.dp) {
-        Modifier.softShadow(corner, blur = lift, offsetY = lift / 3, alpha = 0.34f)
-    } else {
-        Modifier
+    val shadow = when {
+        lift <= 0.dp -> Modifier
+        outlineShape != null -> Modifier.shapeShadow(outlineShape, blur = lift, offsetY = lift / 3, alpha = 0.4f)
+        else -> Modifier.softShadow(corner, blur = lift, offsetY = lift / 3, alpha = 0.34f)
     }
     Box(
         modifier
@@ -176,6 +179,9 @@ fun TrackRow(
     track: Track,
     active: Boolean,
     playlistId: Long? = null,
+    /** Place in the group of blocks that the list forms. */
+    index: Int = 0,
+    count: Int = 1,
     onClick: () -> Unit,
 ) {
     val overlay = LocalOverlay.current
@@ -187,9 +193,9 @@ fun TrackRow(
     }
     Row(
         Modifier
-            .fillMaxWidth()
+            .segment(index, count)
             .combinedClickable(onClick = onClick, onLongClick = menu)
-            .padding(start = 16.dp, end = 8.dp, top = space, bottom = space),
+            .padding(start = 14.dp, end = 6.dp, top = space, bottom = space),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Artwork(track, Modifier.size(art), 12.dp)
@@ -260,7 +266,13 @@ fun TrackCard(model: PlayerViewModel, track: Track, active: Boolean, playlistId:
 @Composable
 fun MenuRow(icon: ImageVector?, text: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp),
+        Modifier
+            .padding(horizontal = 12.dp, vertical = 1.5.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -368,7 +380,7 @@ private fun Modifier.slideGestures(onDrag: (Float?) -> Unit, onDone: (Float) -> 
 
 /** The song line: a travelling wave while playing, straight when paused or being dragged. */
 @Composable
-fun WavySeekBar(value: Float, playing: Boolean, onChange: (Float) -> Unit, onDone: (Float) -> Unit) {
+fun WavySeekBar(value: () -> Float, playing: Boolean, onChange: (Float) -> Unit, onDone: (Float) -> Unit) {
     var drag by remember { mutableStateOf<Float?>(null) }
     val waves = LocalPrefs.current.seekStyle == SeekStyle.WAVE
     val amplitude by animateDpAsState(if (waves && playing && drag == null) 4.dp else 0.dp, tween(400), label = "wave")
@@ -405,7 +417,7 @@ fun WavySeekBar(value: Float, playing: Boolean, onChange: (Float) -> Unit, onDon
         val gap = 10.dp.toPx()
         val wave = 36.dp.toPx()
         val y = center.y
-        val x = edge + (size.width - stroke) * (drag ?: value).coerceIn(0f, 1f)
+        val x = edge + (size.width - stroke) * (drag ?: value()).coerceIn(0f, 1f)
         fun waveY(at: Float) = y + amplitude.toPx() * sin(at / wave * TWO_PI - phase)
 
         if (x - gap > edge) {

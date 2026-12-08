@@ -19,6 +19,10 @@ data class Track(
     val folder: String,
     val mimeType: String,
     val bitrate: Int,
+    /** Null when the file does not say. */
+    val genre: String?,
+    /** 0 when unknown. */
+    val year: Int,
 ) {
     val uri: Uri
         get() = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
@@ -55,6 +59,8 @@ fun scanMusic(context: Context): List<Track> {
         MediaStore.Audio.Media.RELATIVE_PATH,
         MediaStore.Audio.Media.MIME_TYPE,
         MediaStore.Audio.Media.BITRATE,
+        MediaStore.Audio.Media.GENRE,
+        MediaStore.Audio.Media.YEAR,
     )
     val tracks = mutableListOf<Track>()
     context.contentResolver.query(
@@ -78,6 +84,8 @@ fun scanMusic(context: Context): List<Track> {
                 folder = text(7, "").trimEnd('/').ifEmpty { "Корень памяти" },
                 mimeType = text(8, ""),
                 bitrate = c.getInt(9),
+                genre = c.getString(10)?.takeUnless { it.isBlank() || it == MediaStore.UNKNOWN_STRING },
+                year = c.getInt(11),
             )
         }
     }

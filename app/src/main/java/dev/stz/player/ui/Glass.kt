@@ -1,5 +1,11 @@
 package dev.stz.player.ui
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.FilledTonalIconButton
+import dev.chrisbanes.haze.HazeInputScale
+import dev.chrisbanes.haze.ExperimentalHazeApi
 import androidx.compose.ui.graphics.luminance
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -33,7 +39,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,6 +66,7 @@ import dev.chrisbanes.haze.rememberHazeState
 val LocalBlur = staticCompositionLocalOf { 28 }
 
 /** Real backdrop blur of whatever is registered in [state]. */
+@OptIn(ExperimentalHazeApi::class)
 fun Modifier.frosted(state: HazeState, density: Float = 0.55f): Modifier = composed {
     val color = MaterialTheme.colorScheme.surfaceContainer
     val blur = LocalBlur.current
@@ -70,6 +76,7 @@ fun Modifier.frosted(state: HazeState, density: Float = 0.55f): Modifier = compo
         // Without blur the panel has to be almost opaque to stay readable.
         tints = listOf(HazeTint(color.copy(alpha = if (blur == 0) 0.96f else density)))
         noiseFactor = 0.08f
+        inputScale = HazeInputScale.Fixed(0.5f)
     }
 }
 
@@ -161,19 +168,31 @@ fun GlassScreen(
     val collapsed by remember { derivedStateOf { list.firstVisibleItemIndex > 0 } }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().hazeSource(haze), state = list, contentPadding = padding) {
-            item { ScreenTitle(title) }
+            // The back bar floats above the list, which leaves room for it.
+            if (onBack == null) item { ScreenTitle(title) } else item { Spacer(Modifier.statusBarsPadding().height(80.dp)) }
             content()
         }
-        AnimatedVisibility(collapsed, enter = fadeIn(), exit = fadeOut()) {
-            Row(
-                Modifier.fillMaxWidth().frosted(haze).statusBarsPadding().padding(horizontal = 16.dp, vertical = 14.dp),
-            ) {
-                Text(title, style = MaterialTheme.typography.titleLarge)
+        if (onBack == null) {
+            AnimatedVisibility(collapsed, enter = fadeIn(), exit = fadeOut()) {
+                Row(Modifier.fillMaxWidth().frosted(haze).statusBarsPadding().padding(horizontal = 24.dp, vertical = 14.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleLarge)
+                }
             }
-        }
-        if (onBack != null) {
-            IconButton(onBack, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад")
+        } else {
+            val bar = if (collapsed) Modifier.frosted(haze) else Modifier
+            Row(
+                Modifier.fillMaxWidth().then(bar).statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilledTonalIconButton(onBack, Modifier.size(48.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад")
+                }
+                Text(
+                    title,
+                    Modifier.padding(start = 16.dp),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
     }
