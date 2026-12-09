@@ -639,8 +639,7 @@ struct Dac {
             if (events.joinable()) events.join();
         }
         if (handle != nullptr) {
-            for (int number : claimed) libusb_release_interface(handle, number);
-            claimed.clear();
+            giveBack();
             libusb_close(handle);
             handle = nullptr;
         }
@@ -649,6 +648,32 @@ struct Dac {
             ctx = nullptr;
         }
         note("ЦАП отдан Android");
+    }
+
+    /**
+     * Hands the interfaces back to Android's own driver. Android's driver binds to the control
+     * interface and takes the streaming ones from there, so every interface is let go first
+     * and only then is the driver put back, control interface first. Putting it back on the
+     * control interface while the streaming ones were still ours left Android a sound card
+     * with no output: other apps played nothing or hung.
+     */
+    void giveBack() {
+        libusb_set_auto_detach_kernel_driver(handle, 0);
+        if (haveCur) libusb_set_interface_alt_setting(handle, cur.iface, 0);
+        for (int number : claimed) libusb_release_interface(handle, number);
+        std::vector<int> order = claimed;
+        std::stable_sort(order.begin(), order.end(), [this](int a, int b) { return (a == acIface) > (b == acIface); });
+        std::string result;
+        for (int number : order) {
+            const int r = libusb_attach_kernel_driver(handle, number);
+            const int active = libusb_kernel_driver_active(handle, number);
+            char part[96];
+            snprintf(part, sizeof part, "%s%d: %s (%s)", result.empty() ? "" : ", ", number,
+                     active == 1 ? "у Android" : "свободен", r == 0 ? "вернул" : libusb_error_name(r));
+            result += part;
+        }
+        claimed.clear();
+        note("интерфейсы отданы Android: %s", result.c_str());
     }
 
     // ---- rate ---------------------------------------------------------------------------
@@ -939,7 +964,7 @@ struct Dac {
             usleep(30000);
             r = libusb_set_interface_alt_setting(handle, cur.iface, cur.alt);
         }
-        note("вариант %d/%d: %s", cur.iface, cur.alt, libusb_error_name(r));
+        note("вариант %d/%d: %s", cur.iface, cur.alt, outcome(r));
         if (r != 0) {
             haveCur = false;
             return -2;
@@ -974,7 +999,7 @@ struct Dac {
         libusb_set_interface_alt_setting(handle, cur.iface, 0);
         if (uac == 2) setRate(rate);
         const int r = libusb_set_interface_alt_setting(handle, cur.iface, cur.alt);
-        note("снова вариант %d/%d: %s", cur.iface, cur.alt, libusb_error_name(r));
+        note("снова вариант %d/%d: %s", cur.iface, cur.alt, outcome(r));
         if (r != 0) return false;
         if (uac == 1) setRate(rate);
         if (volumeKnown) applyVolume(lastDb);
