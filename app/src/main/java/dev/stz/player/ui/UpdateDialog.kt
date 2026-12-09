@@ -47,7 +47,8 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun UpdateDialog(updater: Updater) {
-    LaunchedEffect(Unit) { updater.check() }
+    val auto = LocalPrefs.current.autoUpdate
+    LaunchedEffect(Unit) { if (auto) updater.check() }
     val release by updater.available.collectAsState()
     val download by updater.download.collectAsState()
     val scope = rememberCoroutineScope()

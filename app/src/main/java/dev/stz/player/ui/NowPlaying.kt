@@ -350,7 +350,7 @@ private fun BottomRow(
                     state.repeatMode != 0,
                     model::cycleRepeat,
                 ),
-                SegmentItem(Icons.AutoMirrored.Rounded.PlaylistPlay, "Очередь", panel == Panel.QUEUE) {
+                SegmentItem(Icons.AutoMirrored.Rounded.PlaylistPlay, "Очередь", panel == Panel.QUEUE, iconSize = 30.dp) {
                     onPanel(if (panel == Panel.QUEUE) Panel.NONE else Panel.QUEUE)
                 },
             ),
@@ -404,8 +404,11 @@ private fun SongLine(model: PlayerViewModel, playing: Boolean, format: String) {
             preview = null
         },
     )
-    // Where the sound goes, the file's format, and under them the time and the length.
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    // The time on the left, the length on the right, where the sound goes and the format between.
+    val time = formatTime(preview?.let { (it * duration).toLong() } ?: progress.positionMs)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Text(time, style = MaterialTheme.typography.bodyMedium)
+    Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 Icons.Rounded.Speaker,
@@ -434,12 +437,8 @@ private fun SongLine(model: PlayerViewModel, playing: Boolean, format: String) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(
-            formatTime(preview?.let { (it * duration).toLong() } ?: progress.positionMs) +
-                " / " + formatTime(progress.durationMs),
-            Modifier.padding(top = 4.dp),
-            style = MaterialTheme.typography.bodyMedium,
-        )
+    }
+    Text(formatTime(progress.durationMs), style = MaterialTheme.typography.bodyMedium)
     }
 }
 

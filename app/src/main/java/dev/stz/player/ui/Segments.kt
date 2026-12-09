@@ -128,7 +128,14 @@ fun GroupTitle(text: String) {
 }
 
 /** One button of a [SegmentedButtons] row. */
-class SegmentItem(val icon: ImageVector, val label: String, val on: Boolean = false, val onClick: () -> Unit)
+/** [iconSize] evens out icons whose drawing is smaller than the others. */
+class SegmentItem(
+    val icon: ImageVector,
+    val label: String,
+    val on: Boolean = false,
+    val iconSize: Dp = 24.dp,
+    val onClick: () -> Unit,
+)
 
 /**
  * Icon buttons that form one group but stay separate: each is fully rounded on the outside of
@@ -158,7 +165,7 @@ fun SegmentedButtons(items: List<SegmentItem>, modifier: Modifier = Modifier, it
                         .clickable(press, LocalIndication.current, onClick = tap(item.onClick)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(item.icon, item.label, tint = if (item.on) colors.onPrimary else colors.onSurface)
+                    Icon(item.icon, item.label, Modifier.size(item.iconSize), tint = if (item.on) colors.onPrimary else colors.onSurface)
                 }
             }
         }

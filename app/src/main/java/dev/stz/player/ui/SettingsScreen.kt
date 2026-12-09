@@ -92,8 +92,14 @@ fun UpdatesScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> 
     // null: not asked yet; then the answer of the last check.
     var status by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    val prefs by model.app.settings.flow.collectAsState()
     GlassScreen("Обновления", padding, onBack) {
         group(
+            {
+                SwitchRow("Проверять при запуске", "Сообщать о новой версии, когда открываешь приложение", prefs.autoUpdate) {
+                    model.app.settings.update { copy(autoUpdate = it) }
+                }
+            },
             { BlockRow("Установлена версия", updater.versionName, Modifier, leading = { LinkIcon(Icons.Rounded.SystemUpdate) }) },
             {
                 BlockRow(

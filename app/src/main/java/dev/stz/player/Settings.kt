@@ -70,6 +70,8 @@ data class Prefs(
     val lyricsCentered: Boolean = false,
     /** No blur, no backdrop from the cover, no moving waves or turning covers. */
     val simple: Boolean = false,
+    /** Ask GitHub for a newer version on every start. */
+    val autoUpdate: Boolean = true,
 )
 
 /** App settings. */
@@ -128,6 +130,7 @@ class Settings(context: Context) {
             lyricsSize = stored("lyricsSize", d.lyricsSize),
             lyricsCentered = store.getBoolean("lyricsCentered", d.lyricsCentered),
             simple = store.getBoolean("simple", d.simple),
+            autoUpdate = store.getBoolean("autoUpdate", d.autoUpdate),
         )
     }
 
@@ -165,6 +168,7 @@ class Settings(context: Context) {
             .putInt("lyricsSize", new.lyricsSize.ordinal)
             .putBoolean("lyricsCentered", new.lyricsCentered)
             .putBoolean("simple", new.simple)
+            .putBoolean("autoUpdate", new.autoUpdate)
             .apply()
         _flow.value = new
     }
