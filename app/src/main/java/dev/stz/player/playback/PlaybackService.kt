@@ -219,6 +219,20 @@ class PlaybackService : MediaSessionService() {
                 )
             )
             .setCallback(object : MediaSession.Callback {
+                // Who asks the player to jump or stop: the app itself, the notification shade,
+                // a headset or another app. Written into the log to find unexpected requests.
+                override fun onPlayerCommandRequest(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    playerCommand: Int,
+                ): Int {
+                    commandName(playerCommand)?.let { name ->
+                        val who = if (controller.packageName == packageName) "Lucen" else controller.packageName
+                        PlaybackLog.add("команда «$name» от $who")
+                    }
+                    return super.onPlayerCommandRequest(session, controller, playerCommand)
+                }
+
                 override fun onAddMediaItems(
                     mediaSession: MediaSession,
                     controller: MediaSession.ControllerInfo,
@@ -433,6 +447,20 @@ class PlaybackService : MediaSessionService() {
         player.stop()
         player.seekTo(position)
         player.prepare()
+    }
+
+    private fun commandName(command: Int): String? = when (command) {
+        Player.COMMAND_PLAY_PAUSE -> "играть/пауза"
+        Player.COMMAND_STOP -> "стоп"
+        Player.COMMAND_PREPARE -> "подготовить"
+        Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM -> "перемотка"
+        Player.COMMAND_SEEK_TO_PREVIOUS -> "назад"
+        Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> "прошлая песня"
+        Player.COMMAND_SEEK_TO_NEXT -> "вперёд"
+        Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> "следующая песня"
+        Player.COMMAND_SEEK_TO_DEFAULT_POSITION -> "в начало"
+        Player.COMMAND_SEEK_TO_MEDIA_ITEM -> "к песне"
+        else -> null
     }
 
     private fun saveProgress() {

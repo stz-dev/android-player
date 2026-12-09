@@ -44,9 +44,14 @@ constexpr int kFormat24 = 2;
 constexpr int kFormat32 = 3;
 constexpr int kFormatFloat = 4;
 
-constexpr int kTransfers = 12;
+// 24 transfers of 8 ms: the DAC keeps playing through ~190 ms of a busy phone (app switches,
+// the notification shade) before it would run dry.
+constexpr int kTransfers = 24;
 constexpr int kFeedbackTransfers = 3;
-constexpr double kRingSeconds = 0.3;
+// Decoded sound waiting for the DAC. Long enough that a playback thread held up by Android
+// (switching apps) does not leave the DAC without sound; seek and pause drop it at once.
+// UsbAudioOutput.bufferFrames in the app must say the same.
+constexpr double kRingSeconds = 1.5;
 
 /** A control transfer's result: bytes on success, an error name otherwise. */
 const char *outcome(int r) { return r >= 0 ? "готово" : libusb_error_name(r); }
@@ -212,6 +217,13 @@ struct Dac {
     std::atomic<uint64_t> samplesExact{0};
     std::atomic<uint64_t> samplesChanged{0};
     std::atomic<uint32_t> confirmedRate{0};
+
+    // Moments when the DAC ran out of sound while playing, and the longest wait for USB.
+    std::atomic<int64_t> hungrySinceNs{0};
+    std::atomic<int> hungerCount{0};
+    std::atomic<int> longestHungerMs{0};
+    int64_t lastAnswerNs = 0;
+    std::atomic<int> longestAnswerMs{0};
 
     // Volume, done on the samples; the DAC's own control is left alone.
     double lastDb = -INFINITY;
@@ -731,6 +743,19 @@ struct Dac {
             ringHead = (ringHead + taken) % ringFrames;
             ringCount -= taken;
             if (taken < total && framesWritten.load() > framesPlayed.load() + taken) underruns++;
+            // The player did not hand over sound in time: measured until sound comes again.
+            const int64_t now = nowNs();
+            if (taken < total && framesWritten.load() > 0) {
+                if (hungrySinceNs.load() == 0) hungrySinceNs = now;
+            } else if (taken > 0 && hungrySinceNs.load() != 0) {
+                const int ms = static_cast<int>((now - hungrySinceNs.load()) / 1000000);
+                hungrySinceNs = 0;
+                if (ms >= 10) {
+                    hungerCount++;
+                    if (ms > longestHungerMs.load()) longestHungerMs = ms;
+                    note("ЦАП %d мс был без звука: плеер не успел подать", ms);
+                }
+            }
         }
         std::fill(scratch.begin() + taken * ch, scratch.begin() + total * ch, 0);
         pack(scratch.data(), total, slot->buffer);
@@ -924,6 +949,7 @@ struct Dac {
         framesPlayed = 0;
         framesWritten = 0;
         lastCompleteNs = 0;
+        hungrySinceNs = 0;
         if (!streaming.load() || slots.empty()) return;
         // Cancelled transfers come back without being sent; then they go out again as silence.
         streaming = false;
@@ -981,6 +1007,8 @@ struct Dac {
         framesPlayed = 0;
         framesWritten = 0;
         lastCompleteNs = 0;
+        hungrySinceNs = 0;
+        lastAnswerNs = 0;
         generation++;
         playing = false;
         // The DAC may reset its volume with the new setting, so it is set again before any sound.
@@ -1147,6 +1175,15 @@ void LIBUSB_CALL onData(libusb_transfer *transfer) {
             return;
         }
     }
+    {
+        const int64_t now = nowNs();
+        if (dac->lastAnswerNs != 0) {
+            const int ms = static_cast<int>((now - dac->lastAnswerNs) / 1000000);
+            if (ms > dac->longestAnswerMs.load()) dac->longestAnswerMs = ms;
+            if (ms >= 60) note("USB ответил через %d мс (обычно 8)", ms);
+        }
+        dac->lastAnswerNs = now;
+    }
     if (slot->realFrames > 0 && slot->generation == dac->generation.load()) {
         dac->framesPlayed += slot->realFrames;
         dac->lastCompleteNs = nowNs();
@@ -1298,7 +1335,8 @@ JNIEXPORT jstring JNICALL Java_dev_stz_usbaudio_NativeDac_stats(JNIEnv *env, job
              "ЦАП подтвердил частоту: %u Гц\n"
              "передано пакетов: %llu, ошибок пакетов: %llu, ошибок передач: %llu, пропусков: %d\n"
              "сэмплов (не тишина): %llu, без изменений: %.2f%%, изменено: %llu\n"
-             "громкость плеера: %.1f дБ, сэмплы %s",
+             "громкость плеера: %.1f дБ, сэмплы %s\n"
+             "ЦАП оставался без звука: %d раз, дольше всего %d мс; самая долгая задержка USB: %d мс",
              faces.empty() ? "нет" : faces.c_str(), dac->streaming.load() ? "идёт" : "стоит", dac->rate,
              dac->cur.iface, dac->cur.alt, dac->cur.bits, dac->fps,
              dac->feedbackQ16.load() != 0 ? "по обратной связи ЦАПа" : "по частоте шины",
@@ -1307,7 +1345,8 @@ JNIEXPORT jstring JNICALL Java_dev_stz_usbaudio_NativeDac_stats(JNIEnv *env, job
              static_cast<unsigned long long>(dac->packetErrors.load()),
              static_cast<unsigned long long>(dac->transferErrors.load()), dac->underruns.load(),
              static_cast<unsigned long long>(exact + changed), share, static_cast<unsigned long long>(changed),
-             gainDb, dac->untouched.load() ? "не меняются (bit-perfect)" : "масштабируются с дизером");
+             gainDb, dac->untouched.load() ? "не меняются (bit-perfect)" : "масштабируются с дизером",
+             dac->hungerCount.load(), dac->longestHungerMs.load(), dac->longestAnswerMs.load());
     return env->NewStringUTF(text);
 }
 

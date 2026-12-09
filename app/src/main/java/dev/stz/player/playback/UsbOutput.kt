@@ -332,11 +332,11 @@ class UsbAudioOutput(
     override fun setPreferredDevice(preferredDevice: AudioDeviceInfo?) = Unit
 
     companion object {
-        /** How long after a pause the DAC goes back to Android: the packets in flight play out. */
-        private const val PARK_DELAY_MS = 150L
+        /** How long after a pause the DAC goes back to Android: the ~190 ms in flight play out. */
+        private const val PARK_DELAY_MS = 300L
 
-        /** The driver's ring: 0.3 s, as kRingSeconds in usb_dac.cpp. */
-        fun bufferFrames(rate: Int) = rate * 3 / 10
+        /** The driver's ring: 1.5 s, as kRingSeconds in usb_dac.cpp. */
+        fun bufferFrames(rate: Int) = rate * 3 / 2
     }
 }
 

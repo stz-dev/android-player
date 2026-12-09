@@ -90,14 +90,18 @@ private fun directCheck(context: Context, model: PlayerViewModel, enabled: Boole
         !enabled -> "ИТОГ: прямой вывод выключен в настройках, звук идёт через Android"
         state.device == null -> "ИТОГ: USB ЦАП не подключён"
         !state.permitted -> "ИТОГ: нет доступа к ЦАПу, звук идёт через Android"
-        dac != null && androidUsb.isEmpty() ->
-            "ИТОГ: НАПРЯМУЮ. Драйвер держит ЦАП, Android его как выход не видит: звук идёт только через драйвер"
-        dac != null -> "ИТОГ: драйвер держит ЦАП, но Android всё ещё видит USB-выход (${androidUsb.joinToString { it.productName }})"
+        // Claimed interfaces belong to the driver alone: Android's own driver is detached from
+        // them, whatever its device list still says for a while.
+        dac != null && !dac.dead ->
+            "ИТОГ: НАПРЯМУЮ. Драйвер занял все звуковые интерфейсы ЦАПа, драйвер Android от них отцеплен: " +
+                "звук идёт только через Lucen"
+        dac != null -> "ИТОГ: драйвер держал ЦАП, но связь с ним пропала"
         status.usb != null -> "ИТОГ: на паузе. ЦАП отдан Android, при запуске музыки драйвер заберёт его снова"
         else -> "ИТОГ: сейчас звук идёт через Android" + state.problem.takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
     }
     lines += "драйвер держит ЦАП: ${if (dac != null) "да" else "нет"}"
-    lines += "Android видит USB-выход: " + if (androidUsb.isEmpty()) "нет" else "да, ${androidUsb.joinToString { it.productName }}"
+    lines += "в списке выходов Android: " + if (androidUsb.isEmpty()) "USB нет" else
+        "${androidUsb.joinToString { it.productName }}" + if (dac != null) " (только название: играть в него Android не может)" else ""
     status.usb?.let { route ->
         val file = status.sampleRateHz
         lines += "файл: ${file?.let(::khz) ?: "?"}, ${status.fileBits?.let { "$it бит" } ?: "?"}, декодер отдаёт ${route.source}"
