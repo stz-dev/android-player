@@ -10,9 +10,11 @@ import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
+import dev.stz.usbaudio.DacProfile
 import dev.stz.usbaudio.UsbDac
 import dev.stz.usbaudio.UsbDacManager
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.flow.update
 
@@ -107,7 +109,8 @@ class UsbAudioOutputProvider(
 
     override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
         // The DAC is not claimed here: the output takes it when it starts playing.
-        if (isForUsb(config) && usb.profile() != null) return UsbAudioOutput(usb, config)
+        val profile = if (isForUsb(config)) usb.profile() else null
+        if (profile != null) return UsbAudioOutput(usb, profile, config)
         OutputStatus.flow.update { it.copy(usb = null) }
         return super.getAudioOutput(config)
     }
@@ -120,6 +123,7 @@ class UsbAudioOutputProvider(
  */
 class UsbAudioOutput(
     private val usb: UsbDacManager,
+    profile: DacProfile,
     private val config: AudioOutputProvider.OutputConfig,
 ) : AudioOutput {
     private val listeners = CopyOnWriteArraySet<AudioOutput.Listener>()
@@ -138,12 +142,49 @@ class UsbAudioOutput(
     /** Samples taken out of the driver at the last pause, in the DAC's channel count. */
     private var unplayed: IntArray? = null
 
+    // Media3 counts the player ready only once the output holds some sound, so before the
+    // DAC is claimed the output keeps up to the driver's ring of sound here, in the decoder's
+    // format, and hands it to the driver first when playback starts.
+    private val frameBytes = Util.getPcmFrameSize(config.encoding, channels)
+    private val waiting: ByteBuffer =
+        ByteBuffer.allocateDirect(bufferFrames(config.sampleRate) * frameBytes).order(ByteOrder.nativeOrder())
+
+    init {
+        PlaybackLog.add("USB: вывод ${config.sampleRate} Гц, ${sourceBits(config.encoding)}; ЦАП займу при старте")
+        OutputStatus.flow.update {
+            it.copy(
+                usb = UsbRoute(
+                    profile.name, config.sampleRate, profile.bitsFor(config.sampleRate, channels),
+                    sourceBits(config.encoding), it.usb?.untouched ?: false,
+                ),
+            )
+        }
+    }
+
+    /** Keeps what fits of [buffer] for the start; true when all of it was kept. */
+    private fun keep(buffer: ByteBuffer): Boolean {
+        // Room left after the samples saved at the last pause, counted generously.
+        val saved = (unplayed?.size ?: 0) / channels * frameBytes
+        val room = (waiting.capacity() - saved - waiting.position()) / frameBytes * frameBytes
+        val take = minOf(room, buffer.remaining() / frameBytes * frameBytes)
+        if (take > 0) {
+            val part = buffer.duplicate()
+            part.limit(part.position() + take)
+            waiting.put(part)
+            buffer.position(buffer.position() + take)
+        }
+        return !buffer.hasRemaining()
+    }
+
     /** Claims the DAC and starts the stream; false when that did not work. */
     private fun claim(): Boolean {
         val held = dac
         if (held != null && held.isOpen && !held.dead) return true
         dac = null
-        val claimed = usb.acquire() ?: return false
+        val claimed = usb.acquire() ?: run {
+            PlaybackLog.add("USB: ЦАП не занялся" + usb.state.value.problem.let { if (it.isEmpty()) "" else ": $it" })
+            return false
+        }
         val bits = claimed.start(config.sampleRate, channels)
         if (bits <= 0) {
             PlaybackLog.add("USB: поток не запустился ($bits)")
@@ -157,6 +198,14 @@ class UsbAudioOutput(
             PlaybackLog.add("USB: доиграю ${it.size} сохранённых сэмплов")
         }
         unplayed = null
+        if (waiting.position() > 0) {
+            waiting.flip()
+            val total = waiting.remaining()
+            claimed.write(waiting, format, channels)
+            PlaybackLog.add("USB: отдал ЦАПу накопленные ${total / frameBytes} кадров" +
+                if (waiting.hasRemaining()) ", ${waiting.remaining() / frameBytes} не влезли" else "")
+            waiting.clear()
+        }
         dac = claimed
         PlaybackLog.add("USB: ${config.sampleRate} Гц, ${sourceBits(config.encoding)} -> ЦАП $bits бит")
         OutputStatus.flow.update {
@@ -203,8 +252,8 @@ class UsbAudioOutput(
     override fun write(buffer: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
         synchronized(lock) {
             if (broken) throw AudioOutput.WriteException(-1, true)
-            // Paused without the DAC: nothing is taken until it plays again.
-            val held = dac ?: return false
+            // Without the DAC (before the start or on pause) the sound waits here.
+            val held = dac ?: return keep(buffer)
             if (!held.isOpen || held.dead) {
                 // Media3 builds a new output after this; without a DAC it goes to Android.
                 throw AudioOutput.WriteException(-1, true)
@@ -218,6 +267,7 @@ class UsbAudioOutput(
         synchronized(lock) {
             dac?.drop()
             unplayed = null
+            waiting.clear()
             baseFrames = 0
         }
     }
@@ -233,6 +283,7 @@ class UsbAudioOutput(
             if (!playing) dac?.let { usb.releaseSoon("вывод закрыт", only = it) }
             dac = null
             unplayed = null
+            waiting.clear()
         }
         listeners.forEach { it.onReleased() }
     }

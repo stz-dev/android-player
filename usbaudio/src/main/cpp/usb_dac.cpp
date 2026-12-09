@@ -557,7 +557,7 @@ struct Dac {
                     r = libusb_claim_interface(handle, number);
                 }
             }
-            note("интерфейс %d: отцепить %s, занять %s", number, libusb_error_name(detached), libusb_error_name(r));
+            note("интерфейс %d: отцепить %s, занять %s", number, outcome(detached), outcome(r));
             if (r == 0) claimed.push_back(number);
         }
         return std::find(claimed.begin(), claimed.end(), acIface) != claimed.end() || acIface < 0;

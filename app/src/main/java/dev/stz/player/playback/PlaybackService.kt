@@ -353,8 +353,22 @@ class PlaybackService : MediaSessionService() {
                 "${newPosition.mediaItemIndex}:${newPosition.positionMs} причина $reason"
         )
 
+        override fun onPlayWhenReadyChanged(eventTime: AnalyticsListener.EventTime, playWhenReady: Boolean, reason: Int) =
+            PlaybackLog.add(
+                (if (playWhenReady) "играть" else "пауза") + ": " + when (reason) {
+                    Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST -> "нажато"
+                    Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS -> "звук забрало другое приложение"
+                    Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY -> "наушники отключены"
+                    Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM -> "конец песни"
+                    else -> "причина $reason"
+                }
+            )
+
+        override fun onPlaybackSuppressionReasonChanged(eventTime: AnalyticsListener.EventTime, reason: Int) =
+            PlaybackLog.add(if (reason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) "звук снова наш" else "звук временно у другого приложения ($reason)")
+
         override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) =
-            PlaybackLog.add("состояние $state")
+            PlaybackLog.add("состояние " + when (state) { 1 -> "нет файла"; 2 -> "загрузка"; 3 -> "готов"; else -> "конец" })
 
         override fun onAudioTrackInitialized(
             eventTime: AnalyticsListener.EventTime,
