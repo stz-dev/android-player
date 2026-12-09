@@ -343,12 +343,12 @@ private fun BottomRow(
                 SegmentItem(Icons.Rounded.Lyrics, "Текст", panel == Panel.LYRICS) {
                     onPanel(if (panel == Panel.LYRICS) Panel.NONE else Panel.LYRICS)
                 },
-                SegmentItem(Icons.Rounded.Shuffle, "Перемешать", state.shuffle, model::toggleShuffle),
+                SegmentItem(Icons.Rounded.Shuffle, "Перемешать", state.shuffle, onClick = model::toggleShuffle),
                 SegmentItem(
                     if (state.repeatMode == 1) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                     "Повтор",
                     state.repeatMode != 0,
-                    model::cycleRepeat,
+                    onClick = model::cycleRepeat,
                 ),
                 SegmentItem(Icons.AutoMirrored.Rounded.PlaylistPlay, "Очередь", panel == Panel.QUEUE, iconSize = 30.dp) {
                     onPanel(if (panel == Panel.QUEUE) Panel.NONE else Panel.QUEUE)
