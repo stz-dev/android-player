@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
@@ -120,7 +120,7 @@ fun SelectionBar(model: PlayerViewModel, selection: Selection, haze: HazeState) 
                 SegmentedButtons(
                     listOfNotNull(
                         SegmentItem(Icons.Rounded.SkipNext, "Играть следующими") { act(model::playNext) },
-                        SegmentItem(Icons.AutoMirrored.Rounded.QueueMusic, "Добавить в очередь") { act(model::addToQueue) },
+                        SegmentItem(Icons.AutoMirrored.Rounded.PlaylistPlay, "Добавить в очередь") { act(model::addToQueue) },
                         SegmentItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "В плейлист") {
                             val picked = chosen()
                             overlay.show { PlaylistPicker(model, picked) { selection.clear() } }

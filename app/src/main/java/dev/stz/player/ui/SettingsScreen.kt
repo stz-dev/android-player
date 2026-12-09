@@ -1,5 +1,9 @@
 package dev.stz.player.ui
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -38,7 +42,7 @@ import dev.stz.player.Transition
 import kotlin.math.roundToInt
 
 enum class SubPage {
-    OUTPUT, STATS, FOLDERS, APPEARANCE, PLAYER, TEXT, PLAYBACK, LIBRARY;
+    OUTPUT, STATS, FOLDERS, APPEARANCE, PLAYER, TEXT, PLAYBACK, LIBRARY, UPDATES;
 
     val parent: SubPage? get() = if (this == FOLDERS) LIBRARY else null
 }
@@ -73,6 +77,42 @@ fun SettingsScreen(model: PlayerViewModel, padding: PaddingValues, onOpen: (SubP
         group(
             { link(SubPage.LIBRARY, Icons.Rounded.LibraryMusic, "Библиотека", "Папки и короткие файлы") },
             { link(SubPage.STATS, Icons.Rounded.BarChart, "Статистика", "Что, сколько и в каком качестве") },
+        )
+        item { Column(Modifier.padding(top = 14.dp)) {} }
+        group(
+            { link(SubPage.UPDATES, Icons.Rounded.SystemUpdate, "Обновления", "Версия ${model.app.updater.versionName}") },
+        )
+    }
+}
+
+@Composable
+fun UpdatesScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> Unit) {
+    val updater = model.app.updater
+    val scope = rememberCoroutineScope()
+    // null: not asked yet; then the answer of the last check.
+    var status by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    GlassScreen("Обновления", padding, onBack) {
+        group(
+            { BlockRow("Установлена версия", updater.versionName, Modifier, leading = { LinkIcon(Icons.Rounded.SystemUpdate) }) },
+            {
+                BlockRow(
+                    if (busy) "Проверяю…" else "Проверить обновления",
+                    status ?: "Новые версии берутся с GitHub",
+                    Modifier.clickable(enabled = !busy) {
+                        busy = true
+                        scope.launch {
+                            status = when (updater.checkNow()) {
+                                true -> "Есть новая версия"
+                                false -> "Это последняя версия"
+                                null -> "Не получилось проверить. Нет интернета?"
+                            }
+                            busy = false
+                        }
+                    },
+                    leading = { LinkIcon(Icons.Rounded.Refresh) },
+                )
+            },
         )
     }
 }

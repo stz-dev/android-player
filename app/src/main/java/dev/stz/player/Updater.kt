@@ -54,6 +54,19 @@ class Updater(private val context: Context) {
         if (release.versionCode > installed) _available.value = release
     }
 
+    /** Asked from settings: true when a newer version was found, false when this is the newest, null offline. */
+    suspend fun checkNow(): Boolean? {
+        checked = true
+        val release = withContext(Dispatchers.IO) { runCatching { latest() }.getOrNull() } ?: return null
+        if (release.versionCode <= installed) return false
+        _available.value = release
+        return true
+    }
+
+    /** The installed version as people see it, such as 1.0.28. */
+    val versionName: String
+        get() = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+
     fun dismiss() {
         if (_available.value?.required == false) _available.value = null
     }

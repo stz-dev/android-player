@@ -67,7 +67,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
@@ -456,7 +456,7 @@ fun TrackMenu(model: PlayerViewModel, track: Track, playlistId: Long? = null) {
         model.playNext(listOf(track))
         overlay.close()
     }
-    MenuRow(Icons.AutoMirrored.Rounded.QueueMusic, "Добавить в очередь") {
+    MenuRow(Icons.AutoMirrored.Rounded.PlaylistPlay, "Добавить в очередь") {
         model.addToQueue(listOf(track))
         overlay.close()
     }
@@ -500,7 +500,7 @@ fun PlaylistPicker(model: PlayerViewModel, tracks: List<Track>, onAdded: () -> U
     SectionTitle("В какой плейлист?")
     if (user.playlists.isNotEmpty()) MenuGroup {
     user.playlists.forEach { playlist ->
-        MenuRow(Icons.AutoMirrored.Rounded.QueueMusic, playlist.name) {
+        MenuRow(Icons.AutoMirrored.Rounded.PlaylistPlay, playlist.name) {
             model.app.userData.addToPlaylist(playlist.id, tracks.map { it.id })
             overlay.close()
             onAdded()

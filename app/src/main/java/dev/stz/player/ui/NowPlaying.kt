@@ -10,6 +10,7 @@ import android.media.AudioManager
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.foundation.rememberScrollState
@@ -82,7 +83,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Close
@@ -320,7 +321,7 @@ fun NowPlayingScreen(
     }
 }
 
-/** Lyrics, shuffle, repeat and queue on the left; where the sound goes; sleep and the clock screen on the right. */
+/** Lyrics, shuffle, repeat and queue on the left; sleep and the clock screen on the right. */
 @Composable
 private fun BottomRow(
     model: PlayerViewModel,
@@ -349,22 +350,14 @@ private fun BottomRow(
                     state.repeatMode != 0,
                     model::cycleRepeat,
                 ),
-                SegmentItem(Icons.AutoMirrored.Rounded.QueueMusic, "Очередь", panel == Panel.QUEUE) {
+                SegmentItem(Icons.AutoMirrored.Rounded.PlaylistPlay, "Очередь", panel == Panel.QUEUE) {
                     onPanel(if (panel == Panel.QUEUE) Panel.NONE else Panel.QUEUE)
                 },
             ),
             itemWidth = 48.dp,
             height = height,
         )
-        Text(
-            outputDevice(model),
-            Modifier.weight(1f).padding(horizontal = 8.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Spacer(Modifier.weight(1f))
         SegmentedButtons(
             listOf(
                 SegmentItem(Icons.Rounded.Bedtime, "Таймер сна", sleep != null) {
@@ -411,21 +404,42 @@ private fun SongLine(model: PlayerViewModel, playing: Boolean, format: String) {
             preview = null
         },
     )
-    // Time, the file's format and the length on one line.
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(formatTime(preview?.let { (it * duration).toLong() } ?: progress.positionMs))
-        Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-            if (format.isNotEmpty()) {
-                Text(
-                    format,
-                    Modifier.glassPane(16, shadow = false).padding(horizontal = 12.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+    // Where the sound goes, the file's format, and under them the time and the length.
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Rounded.Speaker,
+                null,
+                Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                outputDevice(model),
+                Modifier.padding(start = 6.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Text(formatTime(progress.durationMs))
+        if (format.isNotEmpty()) {
+            Text(
+                format,
+                Modifier
+                    .padding(top = 6.dp)
+                    .glassPane(16, shadow = false)
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            formatTime(preview?.let { (it * duration).toLong() } ?: progress.positionMs) +
+                " / " + formatTime(progress.durationMs),
+            Modifier.padding(top = 4.dp),
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
 

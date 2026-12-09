@@ -38,7 +38,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
@@ -326,7 +326,7 @@ fun LibraryScreen(
                 }
             } else if (tab == LibraryTab.PLAYLISTS) {
                 wide {
-                    MenuRow(Icons.AutoMirrored.Rounded.QueueMusic, "+ Новый плейлист") {
+                    MenuRow(Icons.AutoMirrored.Rounded.PlaylistPlay, "+ Новый плейлист") {
                         overlay.show {
                             NameForm("Новый плейлист", "", "Создать") {
                                 model.app.userData.createPlaylist(it)
@@ -341,7 +341,7 @@ fun LibraryScreen(
                         item.name,
                         "Песен: ${item.trackIds.count { it in present }}",
                         Modifier.segment(index, user.playlists.size) { opened = item.id.toString() },
-                        leading = { LinkIcon(Icons.AutoMirrored.Rounded.QueueMusic) },
+                        leading = { LinkIcon(Icons.AutoMirrored.Rounded.PlaylistPlay) },
                         trailing = { Chevron() },
                     )
                 }

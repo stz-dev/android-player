@@ -238,6 +238,7 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
                                         SubPage.TEXT -> TextSettingsScreen(model, padding, back)
                                         SubPage.PLAYBACK -> PlaybackScreen(model, padding, back)
                                         SubPage.LIBRARY -> LibrarySettingsScreen(model, padding, { sub = SubPage.FOLDERS }, back)
+                                        SubPage.UPDATES -> UpdatesScreen(model, padding, back)
                                         null -> when (shownPage) {
                                             Page.HOME -> HomeScreen(
                                                 model, tracks, state, padding,
