@@ -131,28 +131,29 @@ fun GroupTitle(text: String) {
 class SegmentItem(val icon: ImageVector, val label: String, val on: Boolean = false, val onClick: () -> Unit)
 
 /**
- * Icon buttons joined into one block with thin gaps, as the settings groups are: large corners
- * on the outside, small ones where buttons meet. A button that is on is filled with the accent.
+ * Icon buttons that form one group but stay separate: each is fully rounded on the outside of
+ * the group and less rounded where it meets its neighbour, with a small gap between them.
+ * Flat, without shadows. A button that is on is filled with the accent.
  */
 @Composable
 fun SegmentedButtons(items: List<SegmentItem>, modifier: Modifier = Modifier, itemWidth: Dp = 48.dp, height: Dp = 52.dp) {
-    val scale = LocalPrefs.current.corners / 100f
+    val scale = (LocalPrefs.current.corners / 100f).coerceAtMost(1f)
+    val outer = height / 2 * scale
+    val inner = 10.dp * scale
     val colors = MaterialTheme.colorScheme
     val tap = rememberTap()
-    Row(
-        modifier
-            .softShadow((OUTER * scale).dp, blur = 10.dp, offsetY = 4.dp, alpha = 0.22f)
-            .clip(RoundedCornerShape((OUTER * scale).dp)),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        items.forEach { item ->
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        items.forEachIndexed { index, item ->
             key(item.label) {
                 val press = remember { MutableInteractionSource() }
+                val start = if (index == 0) outer else inner
+                val end = if (index == items.lastIndex) outer else inner
+                val shape = RoundedCornerShape(topStart = start, bottomStart = start, topEnd = end, bottomEnd = end)
                 Box(
                     Modifier
                         .size(itemWidth, height)
                         .pressScale(press, 0.9f)
-                        .clip(RoundedCornerShape((INNER * scale).dp))
+                        .clip(shape)
                         .background(if (item.on) colors.primary else blockColor())
                         .clickable(press, LocalIndication.current, onClick = tap(item.onClick)),
                     contentAlignment = Alignment.Center,

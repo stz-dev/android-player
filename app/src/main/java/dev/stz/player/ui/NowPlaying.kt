@@ -257,12 +257,14 @@ fun NowPlayingScreen(
                         }
                     }
                 }
+                // Lying on its side the phone has little height: everything a bit smaller, no volume.
+                val compact = wide
                 val info = @Composable {
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
                                 track?.title ?: "Ничего не выбрано",
-                                style = MaterialTheme.typography.headlineMedium,
+                                style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -281,10 +283,10 @@ fun NowPlayingScreen(
                         }
                     }
                     SongLine(model, state.isPlaying, if (prefs.showFormat) format[0] else "")
-                    Spacer(Modifier.height(14.dp))
-                    Controls(model, state)
-                    AnimatedVisibility(panel == Panel.NONE && prefs.showVolume, enter = grow, exit = shrink) { VolumeRow(model) }
-                    BottomRow(model, state, panel, { panel = it }) { aod = true }
+                    Spacer(Modifier.height(if (compact) 6.dp else 14.dp))
+                    Controls(model, state, compact)
+                    AnimatedVisibility(!compact && panel == Panel.NONE && prefs.showVolume, enter = grow, exit = shrink) { VolumeRow(model) }
+                    BottomRow(model, state, panel, { panel = it }, compact) { aod = true }
                 }
 
                 if (wide) {
@@ -294,7 +296,7 @@ fun NowPlayingScreen(
                             panelArea(Modifier.weight(1f).fillMaxHeight())
                             AnimatedVisibility(!full, Modifier.weight(1f).fillMaxHeight(), enter = fadeIn(), exit = fadeOut()) {
                                 Column(
-                                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                                    Modifier.fillMaxSize(),
                                     verticalArrangement = Arrangement.Center,
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) { info() }
@@ -318,20 +320,23 @@ fun NowPlayingScreen(
     }
 }
 
-/** Lyrics, shuffle, repeat, queue and sleep in one block; where the sound goes; the clock screen. */
+/** Lyrics, shuffle, repeat and queue on the left; where the sound goes; sleep and the clock screen on the right. */
 @Composable
 private fun BottomRow(
     model: PlayerViewModel,
     state: PlayerUiState,
     panel: Panel,
     onPanel: (Panel) -> Unit,
+    compact: Boolean,
     onAod: () -> Unit,
 ) {
     val overlay = LocalOverlay.current
     val sleep by SleepTimer.plan.collectAsState()
-    val tap = rememberTap()
-    val corner = (24 * LocalPrefs.current.corners / 100f).dp
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    val height = if (compact) 46.dp else 52.dp
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = if (compact) 4.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         SegmentedButtons(
             listOf(
                 SegmentItem(Icons.Rounded.Lyrics, "Текст", panel == Panel.LYRICS) {
@@ -347,11 +352,9 @@ private fun BottomRow(
                 SegmentItem(Icons.AutoMirrored.Rounded.QueueMusic, "Очередь", panel == Panel.QUEUE) {
                     onPanel(if (panel == Panel.QUEUE) Panel.NONE else Panel.QUEUE)
                 },
-                SegmentItem(Icons.Rounded.Bedtime, "Таймер сна", sleep != null) {
-                    overlay.show { SleepMenu(overlay::close) }
-                },
             ),
-            itemWidth = 44.dp,
+            itemWidth = 48.dp,
+            height = height,
         )
         Text(
             outputDevice(model),
@@ -362,11 +365,16 @@ private fun BottomRow(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        FilledTonalIconButton(
-            tap(onAod),
-            Modifier.size(52.dp).lifted(corner),
-            shape = RoundedCornerShape(corner),
-        ) { Icon(Icons.Rounded.Schedule, "Экран с часами") }
+        SegmentedButtons(
+            listOf(
+                SegmentItem(Icons.Rounded.Bedtime, "Таймер сна", sleep != null) {
+                    overlay.show { SleepMenu(overlay::close) }
+                },
+                SegmentItem(Icons.Rounded.Schedule, "Экран с часами", onClick = onAod),
+            ),
+            itemWidth = 48.dp,
+            height = height,
+        )
     }
 }
 
@@ -678,14 +686,14 @@ private fun SwipeableArtwork(model: PlayerViewModel, track: Track?, playing: Boo
 }
 
 @Composable
-private fun Controls(model: PlayerViewModel, state: PlayerUiState) {
+private fun Controls(model: PlayerViewModel, state: PlayerUiState, compact: Boolean = false) {
     val corner by animateDpAsState(if (state.isPlaying) 32.dp else 48.dp, label = "play shape")
     val tap = rememberTap()
     val scale = when (LocalPrefs.current.buttonSize) {
         Step.SMALL -> 0.78f
         Step.NORMAL -> 1f
         Step.LARGE -> 1.14f
-    }
+    } * if (compact) 0.68f else 1f
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         FilledTonalIconButton(tap(model::previous), Modifier.weight(1f).height(88.dp * scale).lifted(36.dp), shape = RoundedCornerShape(36.dp)) {
             Icon(Icons.Rounded.SkipPrevious, "Назад", Modifier.size(36.dp * scale))

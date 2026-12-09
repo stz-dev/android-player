@@ -115,6 +115,18 @@ fun LyricsPanel(model: PlayerViewModel, track: Track?) {
                     ),
                     blendMode = BlendMode.DstIn,
                 )
+                // The sides fade too, within the part that reaches past the margins: unseen
+                // at the screen's edges, a soft edge next to the controls when lying sideways.
+                val edge = (24.dp.toPx() / size.width).coerceIn(0f, 0.2f)
+                drawRect(
+                    Brush.horizontalGradient(
+                        0f to Color.Transparent,
+                        edge to Color.Black,
+                        1f - edge to Color.Black,
+                        1f to Color.Transparent,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
             }
             .background(Color.Black.copy(alpha = dim)),
     ) {
