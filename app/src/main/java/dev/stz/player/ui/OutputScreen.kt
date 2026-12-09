@@ -203,19 +203,15 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
         }
         item { SectionTitle("USB ЦАП") }
         item {
-            Column(Modifier.segment(0, 1) { setDirect(!prefs.usbDirect) }) {
+            val direct = rememberToggleTap()(::setDirect)
+            Column(Modifier.segment(0, 1) { direct(!prefs.usbDirect) }) {
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     headlineContent = { Text("Прямой вывод") },
                     supportingContent = {
-                        Text(
-                            "Пока играет музыка, свой драйвер забирает ЦАП у Android: файл идёт с родной частотой " +
-                                "и всеми битами (FLAC до 24 бит, MP3). На паузе ЦАП сразу возвращается Android, и звонки, " +
-                                "видео и другие приложения звучат в тех же наушниках. Громкость плеер меняет сам, " +
-                                "цифрово (с дизером); настройки ЦАПа не трогаются"
-                        )
+                        Text("Родная частота и все биты. На паузе ЦАП возвращается Android")
                     },
-                    trailingContent = { Switch(checked = prefs.usbDirect, onCheckedChange = ::setDirect) },
+                    trailingContent = { Switch(checked = prefs.usbDirect, onCheckedChange = direct) },
                 )
             }
         }
@@ -224,10 +220,7 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
             var preview by remember { mutableStateOf<Int?>(null) }
             fun percent(fraction: Float) = (10 + fraction * 90).roundToInt()
             Column(Modifier.padding(horizontal = 24.dp)) {
-                Text(
-                    "${preview ?: prefs.maxVolumePercent}% · при прямом выводе вся шкала громкости " +
-                        "растягивается до этого потолка. На 100% звук идёт без изменений (bit-perfect)",
-                )
+                Text("${preview ?: prefs.maxVolumePercent}% · на 100% звук без изменений (bit-perfect)")
                 BigSlider(
                     (prefs.maxVolumePercent - 10) / 90f,
                     onChange = { preview = percent(it) },
@@ -254,23 +247,17 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
                 )
             }
         }
-        item { SectionTitle("Телефон и Bluetooth") }
-        item {
-            Column(Modifier.padding(horizontal = 24.dp)) {
-                Text(
-                    "FLAC декодирует FFmpeg и отдаёт Android с родной частотой и 24 битами (float), " +
-                        "без урезания до 16. Дальше звук смешивает Android.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (route == Route.BLUETOOTH) {
+        if (route == Route.BLUETOOTH) {
+            item { SectionTitle("Bluetooth") }
+            item {
+                Column(Modifier.padding(horizontal = 24.dp)) {
                     val info = bluetooth
                     Text(
                         when {
                             !bluetoothAllowed -> "Кодек не виден без разрешения"
-                            info?.codec != null -> "Сейчас: ${info.codec}"
+                            info?.codec != null -> "Кодек: ${info.codec}"
                             else -> "Android не сообщил кодек"
                         },
-                        Modifier.padding(top = 10.dp),
                         color = MaterialTheme.colorScheme.primary,
                     )
                     if (!bluetoothAllowed) {
@@ -279,15 +266,6 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
                         }
                     }
                 }
-                Text(
-                    "Кодек Bluetooth выбирает Android: с версии 14 приложениям это запрещено. Для лучшего " +
-                        "звука включи «Параметры разработчика» (Настройки → Сведения о телефоне → Сведения о ПО → " +
-                        "7 раз нажать «Номер сборки») и там выбери: аудиокодек LDAC, частота 96 кГц, " +
-                        "разрядность 24 бита, режим LDAC «оптимизировано для качества». Наушники Galaxy Buds " +
-                        "сами выбирают кодек Samsung.",
-                    Modifier.padding(top = 10.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
             }
         }
         item {

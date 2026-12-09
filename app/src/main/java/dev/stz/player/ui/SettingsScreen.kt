@@ -248,7 +248,8 @@ fun LibrarySettingsScreen(
 
 @Composable
 private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    BlockRow(title, subtitle, Modifier.clickable { onChange(!checked) }, trailing = { Switch(checked, onChange) })
+    val change = rememberToggleTap()(onChange)
+    BlockRow(title, subtitle, Modifier.clickable { change(!checked) }, trailing = { Switch(checked, change) })
 }
 
 @Composable
@@ -279,9 +280,10 @@ private fun <T> Choice(title: String, options: List<T>, selected: T, label: (T) 
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
+        val tap = rememberTap()
         LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(options) {
-                FilterChip(selected = it == selected, onClick = { onSelect(it) }, label = { Text(label(it)) })
+                FilterChip(selected = it == selected, onClick = tap { onSelect(it) }, label = { Text(label(it)) })
             }
         }
     }

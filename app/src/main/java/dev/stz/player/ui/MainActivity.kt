@@ -335,11 +335,12 @@ private fun BottomPanel(
                 }
             }
         }
+        val tap = rememberTap()
         NavigationBar(containerColor = Color.Transparent) {
             Page.entries.forEach {
                 NavigationBarItem(
                     selected = page == it,
-                    onClick = { onPage(it) },
+                    onClick = tap { onPage(it) },
                     icon = { Icon(it.icon, null) },
                     label = { Text(it.label) },
                 )

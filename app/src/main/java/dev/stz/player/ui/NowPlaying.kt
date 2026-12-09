@@ -578,20 +578,6 @@ private fun Toggle(icon: ImageVector, label: String, on: Boolean, onClick: () ->
     }
 }
 
-/** Wraps a button action with a light tap felt in the hand. */
-@Composable
-private fun rememberTap(): (() -> Unit) -> () -> Unit {
-    val view = LocalView.current
-    return remember(view) {
-        val wrap: (() -> Unit) -> () -> Unit = { action ->
-            {
-                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                action()
-            }
-        }
-        wrap
-    }
-}
 
 /** "Pause in 12 min" under the title while the sleep timer runs. */
 @Composable

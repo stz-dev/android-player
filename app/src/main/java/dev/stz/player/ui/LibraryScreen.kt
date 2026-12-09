@@ -88,6 +88,7 @@ fun LibraryScreen(
     val prefs by model.app.settings.flow.collectAsState()
     val overlay = LocalOverlay.current
     val selection = LocalSelection.current
+    val tap = rememberTap()
 
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(QualityFilter.ALL) }
@@ -193,7 +194,7 @@ fun LibraryScreen(
                     items(LibraryTab.entries) {
                         FilterChip(
                             selected = tab == it,
-                            onClick = { onTab(it); opened = null },
+                            onClick = tap { onTab(it); opened = null },
                             label = { Text(it.label) },
                         )
                     }
@@ -205,7 +206,7 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(QualityFilter.entries) {
-                        FilterChip(selected = filter == it, onClick = { filter = it }, label = { Text(it.label) })
+                        FilterChip(selected = filter == it, onClick = tap { filter = it }, label = { Text(it.label) })
                     }
                 }
             }

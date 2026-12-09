@@ -1,5 +1,8 @@
 package dev.stz.player.ui
 
+import androidx.compose.ui.platform.LocalView
+import android.view.HapticFeedbackConstants
+import android.os.Build
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.State
@@ -626,4 +629,39 @@ fun BigSlider(
 fun formatTime(ms: Long): String {
     val seconds = (ms / 1000).coerceAtLeast(0)
     return "%d:%02d".format(seconds / 60, seconds % 60)
+}
+
+/** Wraps a button action with a light tap felt in the hand. */
+@Composable
+fun rememberTap(): (() -> Unit) -> () -> Unit {
+    val view = LocalView.current
+    return remember(view) {
+        val wrap: (() -> Unit) -> () -> Unit = { action ->
+            {
+                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                action()
+            }
+        }
+        wrap
+    }
+}
+
+/** Like [rememberTap] for switches: a firmer tick when turning on, a softer one when turning off. */
+@Composable
+fun rememberToggleTap(): ((Boolean) -> Unit) -> (Boolean) -> Unit {
+    val view = LocalView.current
+    return remember(view) {
+        val wrap: ((Boolean) -> Unit) -> (Boolean) -> Unit = { action ->
+            { on ->
+                val kind = if (Build.VERSION.SDK_INT >= 34) {
+                    if (on) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.TOGGLE_OFF
+                } else {
+                    HapticFeedbackConstants.CONTEXT_CLICK
+                }
+                view.performHapticFeedback(kind)
+                action(on)
+            }
+        }
+        wrap
+    }
 }
