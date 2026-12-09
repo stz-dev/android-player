@@ -1,5 +1,11 @@
 package dev.stz.player.ui
 
+import kotlinx.coroutines.delay
+import dev.stz.player.playback.SleepTimer
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.ui.platform.LocalView
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.snapshotFlow
@@ -45,6 +51,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -172,16 +179,26 @@ fun NowPlayingScreen(
             ) {
                 Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClose) { Icon(Icons.Rounded.KeyboardArrowDown, "Свернуть") }
-                    Text(
-                        when (panel) {
-                            Panel.QUEUE -> "Очередь"
-                            Panel.LYRICS -> "Текст песни"
-                            Panel.NONE -> "Сейчас играет"
-                        },
-                        Modifier.weight(1f),
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.titleLarge,
-                    )
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            when (panel) {
+                                Panel.QUEUE -> "Очередь"
+                                Panel.LYRICS -> "Текст песни"
+                                Panel.NONE -> "Сейчас играет"
+                            },
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        SleepNote()
+                    }
+                    val sleep by SleepTimer.plan.collectAsState()
+                    IconButton({ overlay.show { SleepMenu(overlay::close) } }) {
+                        Icon(
+                            Icons.Rounded.Bedtime,
+                            "Таймер сна",
+                            tint = if (sleep != null) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                        )
+                    }
                     IconButton({ track?.let { overlay.show { TrackMenu(model, it) } } }) {
                         Icon(Icons.Rounded.MoreVert, "Действия")
                     }
@@ -285,11 +302,13 @@ private fun SongLine(model: PlayerViewModel, playing: Boolean) {
     val progress by model.progress.collectAsState()
     val duration = progress.durationMs.coerceAtLeast(1)
     var preview by remember { mutableStateOf<Float?>(null) }
+    val view = LocalView.current
     WavySeekBar(
         smoothPosition(model, playing),
         playing,
         onChange = { preview = it },
         onDone = {
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             model.seekTo((it * duration).toLong())
             preview = null
         },
@@ -522,17 +541,18 @@ private fun SwipeableArtwork(model: PlayerViewModel, track: Track?, playing: Boo
 @Composable
 private fun Controls(model: PlayerViewModel, state: PlayerUiState) {
     val corner by animateDpAsState(if (state.isPlaying) 32.dp else 48.dp, label = "play shape")
+    val tap = rememberTap()
     val scale = when (LocalPrefs.current.buttonSize) {
         Step.SMALL -> 0.78f
         Step.NORMAL -> 1f
         Step.LARGE -> 1.14f
     }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        FilledTonalIconButton(model::previous, Modifier.weight(1f).height(88.dp * scale).lifted(36.dp), shape = RoundedCornerShape(36.dp)) {
+        FilledTonalIconButton(tap(model::previous), Modifier.weight(1f).height(88.dp * scale).lifted(36.dp), shape = RoundedCornerShape(36.dp)) {
             Icon(Icons.Rounded.SkipPrevious, "Назад", Modifier.size(36.dp * scale))
         }
         FilledIconButton(
-            model::togglePlay,
+            tap(model::togglePlay),
             Modifier.weight(1.6f).height(96.dp * scale).lifted(corner),
             shape = RoundedCornerShape(corner),
         ) {
@@ -542,7 +562,7 @@ private fun Controls(model: PlayerViewModel, state: PlayerUiState) {
                 Modifier.size(48.dp * scale),
             )
         }
-        FilledTonalIconButton(model::next, Modifier.weight(1f).height(88.dp * scale).lifted(36.dp), shape = RoundedCornerShape(36.dp)) {
+        FilledTonalIconButton(tap(model::next), Modifier.weight(1f).height(88.dp * scale).lifted(36.dp), shape = RoundedCornerShape(36.dp)) {
             Icon(Icons.Rounded.SkipNext, "Вперёд", Modifier.size(36.dp * scale))
         }
     }
@@ -550,10 +570,70 @@ private fun Controls(model: PlayerViewModel, state: PlayerUiState) {
 
 @Composable
 private fun Toggle(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
+    val click = rememberTap()(onClick)
     if (on) {
-        FilledIconButton(onClick, Modifier.size(56.dp).lifted(28.dp)) { Icon(icon, label) }
+        FilledIconButton(click, Modifier.size(56.dp).lifted(28.dp)) { Icon(icon, label) }
     } else {
-        FilledTonalIconButton(onClick, Modifier.size(56.dp).lifted(28.dp)) { Icon(icon, label) }
+        FilledTonalIconButton(click, Modifier.size(56.dp).lifted(28.dp)) { Icon(icon, label) }
+    }
+}
+
+/** Wraps a button action with a light tap felt in the hand. */
+@Composable
+private fun rememberTap(): (() -> Unit) -> () -> Unit {
+    val view = LocalView.current
+    return remember(view) {
+        val wrap: (() -> Unit) -> () -> Unit = { action ->
+            {
+                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                action()
+            }
+        }
+        wrap
+    }
+}
+
+/** "Pause in 12 min" under the title while the sleep timer runs. */
+@Composable
+private fun SleepNote() {
+    val plan by SleepTimer.plan.collectAsState()
+    val minutes by produceState(SleepTimer.minutesLeft(plan), plan) {
+        while (true) {
+            value = SleepTimer.minutesLeft(plan)
+            delay(5_000)
+        }
+    }
+    AnimatedVisibility(plan != null) {
+        Text(
+            when {
+                plan == SleepTimer.Plan.EndOfSong -> "пауза в конце песни"
+                else -> "пауза через ${minutes ?: 0} мин"
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+@Composable
+private fun ColumnScope.SleepMenu(close: () -> Unit) {
+    val plan by SleepTimer.plan.collectAsState()
+    SectionTitle("Таймер сна")
+    listOf(15, 30, 45, 60, 90).forEach { minutes ->
+        MenuRow(Icons.Rounded.Bedtime, "Через $minutes мин") {
+            SleepTimer.inMinutes(minutes)
+            close()
+        }
+    }
+    MenuRow(Icons.Rounded.Bedtime, "В конце песни") {
+        SleepTimer.atEndOfSong()
+        close()
+    }
+    if (plan != null) {
+        MenuRow(Icons.Rounded.Close, "Выключить таймер") {
+            SleepTimer.cancel()
+            close()
+        }
     }
 }
 

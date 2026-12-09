@@ -11,6 +11,7 @@
 - Очередь с перемешиванием и повтором; очередь и место в песне сохраняются после перезапуска.
 - Тексты песен: из файла или с lrclib.net, с подсветкой строки.
 - Статистика прослушиваний.
+- Таймер сна: пауза через 15–90 минут или в конце песни.
 - Оформление: цвет, AMOLED-тёмная тема, размытие фона, скругления, плотность списков.
 
 ## Звук
@@ -65,6 +66,7 @@ direct output to a USB DAC through its own driver. The interface is in Russian.
 - Queue with shuffle and repeat; the queue and the position are kept across restarts.
 - Lyrics from the file or from lrclib.net, with the current line highlighted.
 - Listening statistics.
+- Sleep timer: pause after 15–90 minutes or at the end of the song.
 - Look: accent colour, AMOLED dark theme, background blur, corner radius, list density.
 
 ### Sound

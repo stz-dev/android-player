@@ -49,6 +49,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -198,7 +199,13 @@ class PlaybackService : MediaSessionService() {
                 resumeJob?.cancel()
                 // Calls and other apps take the audio focus, which pauses the player; the USB
                 // output gives the DAC back to Android on any pause.
-                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) onTrackEnded()
+                if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) return
+                if (SleepTimer.plan.value == SleepTimer.Plan.EndOfSong) {
+                    PlaybackLog.add("таймер сна: песня кончилась, пауза")
+                    SleepTimer.done()
+                } else {
+                    onTrackEnded()
+                }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -273,6 +280,24 @@ class PlaybackService : MediaSessionService() {
             }
         }
         scope.launch {
+            SleepTimer.plan.collectLatest { plan ->
+                when (plan) {
+                    is SleepTimer.Plan.At -> {
+                        // Checked against the real clock: the coroutine clock stops in deep sleep.
+                        while (SystemClock.elapsedRealtime() < plan.atMs) {
+                            delay((plan.atMs - SystemClock.elapsedRealtime()).coerceIn(1, 5_000))
+                        }
+                        PlaybackLog.add("таймер сна: время вышло, пауза")
+                        player.pause()
+                        SleepTimer.done()
+                    }
+                    // Takes effect at once, not at the next tick.
+                    SleepTimer.Plan.EndOfSong -> player.pauseAtEndOfMediaItems = true
+                    null -> player.pauseAtEndOfMediaItems = app.settings.prefs.transition == Transition.PAUSE
+                }
+            }
+        }
+        scope.launch {
             app.settings.flow.map { it.maxVolumePercent }.distinctUntilChanged().drop(1).collect { applyDacVolume() }
         }
         scope.launch {
@@ -339,7 +364,8 @@ class PlaybackService : MediaSessionService() {
             val now = SystemClock.elapsedRealtime()
             val passed = (now - previous).coerceAtMost(1_000)
             previous = now
-            player.pauseAtEndOfMediaItems = app.settings.prefs.transition == Transition.PAUSE
+            player.pauseAtEndOfMediaItems = app.settings.prefs.transition == Transition.PAUSE ||
+                SleepTimer.plan.value == SleepTimer.Plan.EndOfSong
 
             if (player.isPlaying) {
                 countListening(passed)

@@ -248,6 +248,7 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
                                                     libraryTab = LibraryTab.FAVORITES
                                                     page = Page.LIBRARY
                                                 },
+                                                onPlayer = { playerOpen = true },
                                             ) { sub = it }
                                             Page.LIBRARY -> LibraryScreen(model, tracks, state, padding, libraryTab) { libraryTab = it }
                                             Page.SETTINGS -> SettingsScreen(model, padding) { sub = it }

@@ -47,6 +47,7 @@ fun HomeScreen(
     state: PlayerUiState,
     padding: PaddingValues,
     onFavorites: () -> Unit,
+    onPlayer: () -> Unit,
     onOpen: (SubPage) -> Unit,
 ) {
     val selection = LocalSelection.current
@@ -72,7 +73,7 @@ fun HomeScreen(
             item {
                 Row(
                     Modifier
-                        .segment(0, 1, onClick = model::togglePlay)
+                        .segment(0, 1, onClick = onPlayer)
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
