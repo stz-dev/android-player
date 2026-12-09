@@ -1268,16 +1268,11 @@ JNIEXPORT jstring JNICALL Java_dev_stz_usbaudio_NativeDac_stats(JNIEnv *env, job
     const double gainDb = dac->digitalGain.load() > 0.0 ? 20.0 * std::log10(dac->digitalGain.load()) : -INFINITY;
     char text[768];
     snprintf(text, sizeof text,
-             "занятые интерфейсы: %s
-"
-             "поток: %s, %u Гц, вариант %d/%d, %d бит в ЦАП, %d пакетов/с, синхронизация %s
-"
-             "ЦАП подтвердил частоту: %u Гц
-"
-             "передано пакетов: %llu, ошибок пакетов: %llu, ошибок передач: %llu, пропусков: %d
-"
-             "сэмплов (не тишина): %llu, без изменений: %.2f%%, изменено: %llu
-"
+             "занятые интерфейсы: %s\n"
+             "поток: %s, %u Гц, вариант %d/%d, %d бит в ЦАП, %d пакетов/с, синхронизация %s\n"
+             "ЦАП подтвердил частоту: %u Гц\n"
+             "передано пакетов: %llu, ошибок пакетов: %llu, ошибок передач: %llu, пропусков: %d\n"
+             "сэмплов (не тишина): %llu, без изменений: %.2f%%, изменено: %llu\n"
              "громкость плеера: %.1f дБ, сэмплы %s",
              faces.empty() ? "нет" : faces.c_str(), dac->streaming.load() ? "идёт" : "стоит", dac->rate,
              dac->cur.iface, dac->cur.alt, dac->cur.bits, dac->fps,

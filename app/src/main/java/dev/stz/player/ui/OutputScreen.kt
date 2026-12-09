@@ -109,8 +109,7 @@ private fun directCheck(context: Context, model: PlayerViewModel, enabled: Boole
         lines += if (dac == null) "--- драйвер, последний раз:" else "--- драйвер сейчас:"
         lines += stats
     }
-    return lines.joinToString("
-")
+    return lines.joinToString("\n")
 }
 
 /** The subtitle of the settings link. */
