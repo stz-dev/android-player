@@ -1,5 +1,14 @@
 package dev.stz.player.ui
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import java.time.Instant
@@ -37,11 +46,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.ViewList
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -165,7 +171,8 @@ fun LibraryScreen(
 
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
-            columns = GridCells.Fixed(if (prefs.grid && showTracks) 3 else 1),
+            // Three tiles on a phone held upright, more when it lies on its side.
+            columns = if (prefs.grid && showTracks) GridCells.Adaptive(120.dp) else GridCells.Fixed(1),
             state = gridState,
             modifier = Modifier.fillMaxSize().hazeSource(haze),
             contentPadding = padding,
@@ -187,26 +194,37 @@ fun LibraryScreen(
                 )
             }
             wide {
-                LazyRow(
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                // What to list and which files: two buttons in one block, each opens its choices.
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 14.dp).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    items(LibraryTab.entries) {
-                        FilterChip(
-                            selected = tab == it,
-                            onClick = tap { onTab(it); opened = null },
-                            label = { Text(it.label) },
-                        )
+                    PickerButton("Раздел", tab.label, Modifier.weight(1f), blockShape(true, true, right = false)) {
+                        overlay.show {
+                            SectionTitle("Раздел")
+                            MenuGroup {
+                                LibraryTab.entries.forEach {
+                                    MenuRow(if (it == tab) Icons.Rounded.Check else null, it.label) {
+                                        onTab(it)
+                                        opened = null
+                                        overlay.close()
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
-            }
-            wide {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(QualityFilter.entries) {
-                        FilterChip(selected = filter == it, onClick = tap { filter = it }, label = { Text(it.label) })
+                    PickerButton("Файлы", filter.label, Modifier.weight(1f), blockShape(true, true, left = false)) {
+                        overlay.show {
+                            SectionTitle("Файлы")
+                            MenuGroup {
+                                QualityFilter.entries.forEach {
+                                    MenuRow(if (it == filter) Icons.Rounded.Check else null, it.label) {
+                                        filter = it
+                                        overlay.close()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -221,24 +239,31 @@ fun LibraryScreen(
                         Modifier.weight(1f).clickable(enabled = group != null) { opened = null }.padding(8.dp),
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    IconButton(model::scan) { Icon(Icons.Rounded.Refresh, "Обновить") }
-                    IconButton({ model.shuffleAll(shown) }) {
-                        Icon(Icons.Rounded.Shuffle, "Перемешать")
-                    }
-                    IconButton({
+                    SegmentedButtons(
+                        listOf(
+                            SegmentItem(Icons.Rounded.Refresh, "Обновить", onClick = model::scan),
+                            SegmentItem(Icons.Rounded.Shuffle, "Перемешать") { model.shuffleAll(shown) },
+                            SegmentItem(Icons.AutoMirrored.Rounded.Sort, "Сортировка") {
                         overlay.show {
                             SectionTitle("Сортировка")
-                            SortOrder.entries.forEach { order ->
-                                MenuRow(Icons.AutoMirrored.Rounded.Sort, order.label) {
-                                    model.app.settings.update { copy(sort = order) }
-                                    overlay.close()
+                            MenuGroup {
+                                SortOrder.entries.forEach { order ->
+                                    MenuRow(Icons.AutoMirrored.Rounded.Sort, order.label) {
+                                        model.app.settings.update { copy(sort = order) }
+                                        overlay.close()
+                                    }
                                 }
                             }
                         }
-                    }) { Icon(Icons.AutoMirrored.Rounded.Sort, "Сортировка") }
-                    FilledTonalIconButton({ model.app.settings.update { copy(grid = !grid) } }) {
-                        Icon(if (prefs.grid) Icons.Rounded.ViewList else Icons.Rounded.GridView, "Вид списка")
-                    }
+                            },
+                            SegmentItem(
+                                if (prefs.grid) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                                "Вид списка",
+                            ) { model.app.settings.update { copy(grid = !grid) } },
+                        ),
+                        itemWidth = 44.dp,
+                        height = 44.dp,
+                    )
                 }
             }
 
@@ -256,12 +281,14 @@ fun LibraryScreen(
                         FilledTonalButton({
                             overlay.show {
                                 SectionTitle("Удалить «${playlist.name}»?")
-                                MenuRow(null, "Да, удалить") {
-                                    model.app.userData.deletePlaylist(playlist.id)
-                                    opened = null
-                                    overlay.close()
+                                MenuGroup {
+                                    MenuRow(null, "Да, удалить") {
+                                        model.app.userData.deletePlaylist(playlist.id)
+                                        opened = null
+                                        overlay.close()
+                                    }
+                                    MenuRow(null, "Отмена") { overlay.close() }
                                 }
-                                MenuRow(null, "Отмена") { overlay.close() }
                             }
                         }) { Text("Удалить") }
                     }
@@ -334,8 +361,8 @@ fun LibraryScreen(
                 }
             }
         }
-        // Title, search, tabs, filters, counter, and the buttons of an opened playlist.
-        val header = if (playlist != null) 6 else 5
+        // Title, search, the two pickers, counter, and the buttons of an opened playlist.
+        val header = if (playlist != null) 5 else 4
         val listed = when {
             showTracks -> shown.size
             tab == LibraryTab.PLAYLISTS -> 0
@@ -383,4 +410,25 @@ private fun scrollLabel(track: Track, sort: SortOrder): String = when (sort) {
     SortOrder.ARTIST -> firstLetter(track.artist)
     SortOrder.DURATION -> formatTime(track.durationMs)
     SortOrder.LATEST -> month.format(Instant.ofEpochSecond(track.addedAt).atZone(ZoneId.systemDefault()))
+}
+
+/** A labelled button that shows the current choice and opens the others. */
+@Composable
+private fun PickerButton(title: String, value: String, modifier: Modifier, shape: Shape, onClick: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
+    Row(
+        modifier
+            .pressScale(press, 0.97f)
+            .clip(shape)
+            .background(blockColor())
+            .clickable(press, LocalIndication.current, onClick = rememberTap()(onClick))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+        Icon(Icons.Rounded.KeyboardArrowDown, null)
+    }
 }

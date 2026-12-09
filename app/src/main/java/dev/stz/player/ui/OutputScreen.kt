@@ -16,11 +16,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -177,11 +175,13 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
                     "но включи музыку, убавь громкость и только потом надевай.",
                 Modifier.padding(horizontal = 24.dp),
             )
-            MenuRow(null, "Включить") {
-                model.app.settings.update { copy(usbDirect = true) }
-                overlay.close()
+            MenuGroup {
+                MenuRow(null, "Включить") {
+                    model.app.settings.update { copy(usbDirect = true) }
+                    overlay.close()
+                }
+                MenuRow(null, "Отмена") { overlay.close() }
             }
-            MenuRow(null, "Отмена") { overlay.close() }
         }
     }
 
@@ -234,11 +234,13 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
                                     "Внутриканальные наушники на прямом ЦАПе могут играть очень громко.",
                                     Modifier.padding(horizontal = 24.dp),
                                 )
-                                MenuRow(null, "Поднять") {
-                                    model.app.settings.update { copy(maxVolumePercent = wanted) }
-                                    overlay.close()
+                                MenuGroup {
+                                    MenuRow(null, "Поднять") {
+                                        model.app.settings.update { copy(maxVolumePercent = wanted) }
+                                        overlay.close()
+                                    }
+                                    MenuRow(null, "Отмена") { overlay.close() }
                                 }
-                                MenuRow(null, "Отмена") { overlay.close() }
                             }
                         } else {
                             model.app.settings.update { copy(maxVolumePercent = wanted) }

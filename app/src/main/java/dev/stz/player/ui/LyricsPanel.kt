@@ -1,5 +1,15 @@
 package dev.stz.player.ui
 
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.Icons
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.Crossfade
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
@@ -65,7 +75,9 @@ private data class Shown(val lyrics: Lyrics?, val note: String = "")
 @Composable
 fun LyricsPanel(model: PlayerViewModel, track: Track?) {
     val prefs by model.app.settings.flow.collectAsState()
-    val shown by produceState<Shown?>(null, track?.id, prefs.onlineLyrics) {
+    val version by model.lyricsVersion.collectAsState()
+    val overlay = LocalOverlay.current
+    val shown by produceState<Shown?>(null, track?.id, prefs.onlineLyrics, version) {
         value = null
         value = track?.let {
             val (lyrics, note) = model.lyrics(it)
@@ -110,12 +122,22 @@ fun LyricsPanel(model: PlayerViewModel, track: Track?) {
             Crossfade(shown, Modifier.fillMaxSize(), tween(260), label = "words") { current ->
                 val lyrics = current?.lyrics
                 when {
-                    lyrics == null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    lyrics == null -> Column(
+                        Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Text(
                             current?.note ?: if (slow) "Ищу текст…" else "",
                             textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.titleMedium,
                         )
+                        if (current != null && track != null) {
+                            FilledTonalButton(
+                                { overlay.show { CustomLyricsForm(model, track) } },
+                                Modifier.padding(top = 16.dp),
+                            ) { Text("Добавить свой текст") }
+                        }
                     }
                     lyrics.synced -> SyncedLyrics(model, lyrics.lines, size, align, Modifier.fillMaxSize())
                     else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 72.dp)) {
@@ -236,6 +258,55 @@ private fun SyncedLyrics(
                     fontWeight = FontWeight.Bold,
                     textAlign = align,
                 )
+            }
+        }
+    }
+}
+
+/** Type or paste the words, or load an .lrc or .txt file; kept in the app, not in the song. */
+@Composable
+fun ColumnScope.CustomLyricsForm(model: PlayerViewModel, track: Track) {
+    val overlay = LocalOverlay.current
+    val context = LocalContext.current
+    var text by remember { mutableStateOf("") }
+    var had by remember { mutableStateOf(false) }
+    LaunchedEffect(track.id) {
+        val saved = model.customLyrics(track).orEmpty()
+        text = saved
+        had = saved.isNotEmpty()
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes().take(512 * 1024).toByteArray().decodeToString() }
+            }.getOrNull()?.let { text = it }
+        }
+    }
+    SectionTitle("Свой текст песни")
+    Text(
+        "Обычный текст или с отметками времени, как в .lrc: [01:12.50] строка",
+        Modifier.padding(horizontal = 24.dp),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    OutlinedTextField(
+        text,
+        { text = it },
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
+        minLines = 6,
+        maxLines = 12,
+        placeholder = { Text("Вставь текст сюда") },
+    )
+    MenuGroup {
+        MenuRow(Icons.Rounded.FileOpen, "Выбрать файл .lrc или .txt") { pick.launch(arrayOf("*/*")) }
+        MenuRow(Icons.Rounded.Check, "Сохранить") {
+            model.setCustomLyrics(track, text)
+            overlay.close()
+        }
+        if (had) {
+            MenuRow(Icons.Rounded.Delete, "Удалить свой текст") {
+                model.setCustomLyrics(track, null)
+                overlay.close()
             }
         }
     }

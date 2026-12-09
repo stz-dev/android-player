@@ -1,5 +1,12 @@
 package dev.stz.player.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.key
+import androidx.compose.ui.unit.Dp
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -58,11 +65,14 @@ fun blockShape(top: Boolean, bottom: Boolean, left: Boolean = true, right: Boole
 
 /** Block number [index] of [count] stacked in a list. */
 fun Modifier.segment(index: Int, count: Int, onClick: (() -> Unit)? = null): Modifier = composed {
-    val base = padding(horizontal = 16.dp, vertical = 1.5.dp)
-        .fillMaxWidth()
+    val press = remember { MutableInteractionSource() }
+    val outer = padding(horizontal = 16.dp, vertical = 1.5.dp).fillMaxWidth()
+    // A block that can be pressed shrinks a little while held.
+    val sized = if (onClick != null) outer.pressScale(press, 0.97f) else outer
+    val base = sized
         .clip(blockShape(top = index == 0, bottom = index == count - 1))
         .background(blockColor())
-    if (onClick != null) base.clickable(onClick = onClick) else base
+    if (onClick != null) base.clickable(press, LocalIndication.current, onClick = onClick) else base
 }
 
 /** Adds the rows to a list as one connected group. */
@@ -115,4 +125,41 @@ fun GroupTitle(text: String) {
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary,
     )
+}
+
+/** One button of a [SegmentedButtons] row. */
+class SegmentItem(val icon: ImageVector, val label: String, val on: Boolean = false, val onClick: () -> Unit)
+
+/**
+ * Icon buttons joined into one block with thin gaps, as the settings groups are: large corners
+ * on the outside, small ones where buttons meet. A button that is on is filled with the accent.
+ */
+@Composable
+fun SegmentedButtons(items: List<SegmentItem>, modifier: Modifier = Modifier, itemWidth: Dp = 48.dp, height: Dp = 52.dp) {
+    val scale = LocalPrefs.current.corners / 100f
+    val colors = MaterialTheme.colorScheme
+    val tap = rememberTap()
+    Row(
+        modifier
+            .softShadow((OUTER * scale).dp, blur = 10.dp, offsetY = 4.dp, alpha = 0.22f)
+            .clip(RoundedCornerShape((OUTER * scale).dp)),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        items.forEach { item ->
+            key(item.label) {
+                val press = remember { MutableInteractionSource() }
+                Box(
+                    Modifier
+                        .size(itemWidth, height)
+                        .pressScale(press, 0.9f)
+                        .clip(RoundedCornerShape((INNER * scale).dp))
+                        .background(if (item.on) colors.primary else blockColor())
+                        .clickable(press, LocalIndication.current, onClick = tap(item.onClick)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(item.icon, item.label, tint = if (item.on) colors.onPrimary else colors.onSurface)
+                }
+            }
+        }
+    }
 }

@@ -18,6 +18,9 @@ object SleepTimer {
         data object EndOfSong : Plan
     }
 
+    /** The interval chosen last time, offered again. */
+    var lastMinutes = 30
+
     private val _plan = MutableStateFlow<Plan?>(null)
     val plan: StateFlow<Plan?> = _plan.asStateFlow()
 

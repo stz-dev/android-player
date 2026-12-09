@@ -1,5 +1,10 @@
 package dev.stz.player.ui
 
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.platform.LocalView
 import android.view.HapticFeedbackConstants
 import android.os.Build
@@ -68,9 +73,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -251,7 +254,7 @@ fun TrackRow(
             .then(ring)
             .combinedClickable(
                 interactionSource = press,
-                indication = null,
+                indication = LocalIndication.current,
                 onClick = { if (selection.active) selection.toggle(track.id) else onClick() },
                 onLongClick = { selection.toggle(track.id, playlistId) },
             )
@@ -401,15 +404,36 @@ private fun PickMark(picked: Boolean, modifier: Modifier) {
     )
 }
 
+private val LocalMenuGroup = staticCompositionLocalOf { false }
+
+/** Menu rows inside become one block with thin gaps between them, like the settings groups. */
+@Composable
+fun MenuGroup(content: @Composable ColumnScope.() -> Unit) {
+    val corner = (24 * LocalPrefs.current.corners / 100f).dp
+    Column(
+        Modifier
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(corner)),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        CompositionLocalProvider(LocalMenuGroup provides true) { content() }
+    }
+}
+
 @Composable
 fun MenuRow(icon: ImageVector?, text: String, onClick: () -> Unit) {
+    val grouped = LocalMenuGroup.current
+    val press = remember { MutableInteractionSource() }
+    val inner = (5 * LocalPrefs.current.corners / 100f).dp
     Row(
         Modifier
-            .padding(horizontal = 12.dp, vertical = 1.5.dp)
+            .then(if (grouped) Modifier else Modifier.padding(horizontal = 12.dp, vertical = 1.5.dp))
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .pressScale(press, 0.97f)
+            .clip(RoundedCornerShape(if (grouped) inner else 14.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f))
-            .clickable(onClick = onClick)
+            .clickable(press, LocalIndication.current, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -427,6 +451,7 @@ fun TrackMenu(model: PlayerViewModel, track: Track, playlistId: Long? = null) {
     val context = LocalContext.current
     val delete = LocalDelete.current
     SectionTitle(track.title)
+    MenuGroup {
     MenuRow(Icons.Rounded.SkipNext, "Играть следующим") {
         model.playNext(listOf(track))
         overlay.close()
@@ -448,6 +473,9 @@ fun TrackMenu(model: PlayerViewModel, track: Track, playlistId: Long? = null) {
     MenuRow(Icons.Rounded.Info, "О файле") {
         overlay.show { FileInfo(model, track) }
     }
+    MenuRow(Icons.Rounded.Lyrics, "Свой текст песни") {
+        overlay.show { CustomLyricsForm(model, track) }
+    }
     MenuRow(Icons.Rounded.Share, "Поделиться") {
         overlay.close()
         shareTrack(context, track)
@@ -462,6 +490,7 @@ fun TrackMenu(model: PlayerViewModel, track: Track, playlistId: Long? = null) {
             overlay.close()
         }
     }
+    }
 }
 
 @Composable
@@ -469,12 +498,14 @@ fun PlaylistPicker(model: PlayerViewModel, tracks: List<Track>, onAdded: () -> U
     val overlay = LocalOverlay.current
     val user by model.app.userData.flow.collectAsState()
     SectionTitle("В какой плейлист?")
+    if (user.playlists.isNotEmpty()) MenuGroup {
     user.playlists.forEach { playlist ->
         MenuRow(Icons.AutoMirrored.Rounded.QueueMusic, playlist.name) {
             model.app.userData.addToPlaylist(playlist.id, tracks.map { it.id })
             overlay.close()
             onAdded()
         }
+    }
     }
     NameForm("Новый плейлист", "", "Создать и добавить") {
         model.app.userData.createPlaylist(it, tracks.map { track -> track.id })
@@ -522,7 +553,7 @@ private fun Modifier.slideGestures(onDrag: (Float?) -> Unit, onDone: (Float) -> 
 @Composable
 fun WavySeekBar(value: () -> Float, playing: Boolean, onChange: (Float) -> Unit, onDone: (Float) -> Unit) {
     var drag by remember { mutableStateOf<Float?>(null) }
-    val waves = LocalPrefs.current.seekStyle == SeekStyle.WAVE
+    val waves = LocalPrefs.current.seekStyle == SeekStyle.WAVE && !LocalPrefs.current.simple
     val amplitude by animateDpAsState(if (waves && playing && drag == null) 4.dp else 0.dp, tween(400), label = "wave")
     var phase by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(playing, waves) {

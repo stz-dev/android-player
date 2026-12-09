@@ -24,7 +24,6 @@ import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -115,32 +114,34 @@ fun SelectionBar(model: PlayerViewModel, selection: Selection, haze: HazeState) 
                         IconButton(selection::selectAll) { Icon(Icons.Rounded.SelectAll, "Выбрать все") }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    IconButton({ act(model::playNext) }) { Icon(Icons.Rounded.SkipNext, "Играть следующими") }
-                    IconButton({ act(model::addToQueue) }) {
-                        Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Добавить в очередь")
-                    }
-                    IconButton({
-                        val picked = chosen()
-                        overlay.show { PlaylistPicker(model, picked) { selection.clear() } }
-                    }) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "В плейлист") }
-                    val liked = selection.ids.all { it in user.favorites }
-                    IconButton({ act { list -> model.app.userData.setFavorite(list.map { it.id }, !liked) } }) {
-                        Icon(
+                val liked = selection.ids.all { it in user.favorites }
+                val playlist = selection.playlistId
+                // All actions in one block, as the settings groups are.
+                SegmentedButtons(
+                    listOfNotNull(
+                        SegmentItem(Icons.Rounded.SkipNext, "Играть следующими") { act(model::playNext) },
+                        SegmentItem(Icons.AutoMirrored.Rounded.QueueMusic, "Добавить в очередь") { act(model::addToQueue) },
+                        SegmentItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "В плейлист") {
+                            val picked = chosen()
+                            overlay.show { PlaylistPicker(model, picked) { selection.clear() } }
+                        },
+                        SegmentItem(
                             if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             if (liked) "Убрать из избранного" else "В избранное",
-                        )
-                    }
-                    IconButton({ act { shareTracks(context, it) } }) { Icon(Icons.Rounded.Share, "Поделиться") }
-                    val playlist = selection.playlistId
-                    if (playlist != null) {
-                        IconButton({ act { list -> model.app.userData.removeFromPlaylist(playlist, list.map { it.id }) } }) {
-                            Icon(Icons.Rounded.PlaylistRemove, "Убрать из плейлиста")
-                        }
-                    }
-                    // The system asks for confirmation before anything is removed.
-                    IconButton({ act(delete) }) { Icon(Icons.Rounded.Delete, "Удалить с телефона") }
-                }
+                        ) { act { list -> model.app.userData.setFavorite(list.map { it.id }, !liked) } },
+                        SegmentItem(Icons.Rounded.Share, "Поделиться") { act { shareTracks(context, it) } },
+                        playlist?.let {
+                            SegmentItem(Icons.Rounded.PlaylistRemove, "Убрать из плейлиста") {
+                                act { list -> model.app.userData.removeFromPlaylist(it, list.map { track -> track.id }) }
+                            }
+                        },
+                        // The system asks for confirmation before anything is removed.
+                        SegmentItem(Icons.Rounded.Delete, "Удалить с телефона") { act(delete) },
+                    ),
+                    Modifier.align(Alignment.CenterHorizontally).padding(vertical = 6.dp),
+                    itemWidth = 44.dp,
+                    height = 46.dp,
+                )
             }
         }
     }

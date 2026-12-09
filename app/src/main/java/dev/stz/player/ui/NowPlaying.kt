@@ -1,5 +1,21 @@
 package dev.stz.player.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.geometry.Offset
+import dev.stz.player.playback.currentDeviceName
+import dev.stz.player.playback.OutputStatus
+import android.media.AudioManager
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.BoxWithConstraints
 import kotlinx.coroutines.delay
 import dev.stz.player.playback.SleepTimer
 import androidx.compose.material3.LocalContentColor
@@ -83,10 +99,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -140,7 +153,18 @@ fun NowPlayingScreen(
     val pulled by remember { derivedStateOf { pull.value > 0f } }
     LaunchedEffect(pulled) { onPulled(pulled) }
 
-    BackHandler { if (panel != Panel.NONE) panel = Panel.NONE else onClose() }
+    // Lyrics over the whole screen, without the controls; only while the lyrics are open.
+    var lyricsFull by rememberSaveable { mutableStateOf(false) }
+    val full = lyricsFull && panel == Panel.LYRICS
+    var aod by rememberSaveable { mutableStateOf(false) }
+
+    BackHandler {
+        when {
+            full -> lyricsFull = false
+            panel != Panel.NONE -> panel = Panel.NONE
+            else -> onClose()
+        }
+    }
 
     // The covers on both sides are read ahead, so a new song does not start with a blank square.
     val queue by model.queue.collectAsState()
@@ -173,132 +197,198 @@ fun NowPlayingScreen(
     ) {
         Box {
             Backdrop(track, player = true)
-            Column(
-                Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClose) { Icon(Icons.Rounded.KeyboardArrowDown, "Свернуть") }
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp)) {
+                val wide = maxWidth > maxHeight
+                val topBar = @Composable {
+                    Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!full) IconButton(onClose) { Icon(Icons.Rounded.KeyboardArrowDown, "Свернуть") }
                         Text(
-                            when (panel) {
-                                Panel.QUEUE -> "Очередь"
-                                Panel.LYRICS -> "Текст песни"
-                                Panel.NONE -> "Сейчас играет"
+                            when {
+                                full -> ""
+                                panel == Panel.QUEUE -> "Очередь"
+                                panel == Panel.LYRICS -> "Текст песни"
+                                else -> "Сейчас играет"
                             },
+                            Modifier.weight(1f),
                             textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.titleLarge,
                         )
-                        SleepNote()
-                    }
-                    val sleep by SleepTimer.plan.collectAsState()
-                    IconButton({ overlay.show { SleepMenu(overlay::close) } }) {
-                        Icon(
-                            Icons.Rounded.Bedtime,
-                            "Таймер сна",
-                            tint = if (sleep != null) MaterialTheme.colorScheme.primary else LocalContentColor.current,
-                        )
-                    }
-                    IconButton({ track?.let { overlay.show { TrackMenu(model, it) } } }) {
-                        Icon(Icons.Rounded.MoreVert, "Действия")
-                    }
-                }
-
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    AnimatedContent(
-                        panel,
-                        Modifier.fillMaxSize(),
-                        transitionSpec = {
-                            // The dimming behind the words must only fade: scaled, its edges show.
-                            val enter = if (initialState == Panel.LYRICS || targetState == Panel.LYRICS) {
-                                fadeIn(tween(320, delayMillis = 60))
-                            } else {
-                                fadeIn(tween(300, delayMillis = 60)) + scaleIn(tween(350), initialScale = 0.94f)
+                        if (panel == Panel.LYRICS) {
+                            IconButton({ lyricsFull = !lyricsFull }) {
+                                Icon(
+                                    if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                    if (full) "Обычный вид" else "Текст на весь экран",
+                                )
                             }
-                            // No clipping, or the shadow of the cover gets cut off.
-                            (enter togetherWith fadeOut(tween(220))) using SizeTransform(clip = false)
-                        },
-                        contentAlignment = Alignment.Center,
-                        label = "panel",
-                    ) { shown ->
-                        // Every panel fills the same space, so nothing slides while they change.
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            when (shown) {
-                                Panel.NONE -> SwipeableArtwork(model, track, state.isPlaying)
-                                Panel.QUEUE -> QueuePanel(model, state)
-                                Panel.LYRICS -> LyricsPanel(model, track)
+                        }
+                        if (!full) {
+                            IconButton({ track?.let { overlay.show { TrackMenu(model, it) } } }) {
+                                Icon(Icons.Rounded.MoreVert, "Действия")
                             }
                         }
                     }
                 }
-
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            track?.title ?: "Ничего не выбрано",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(track?.artist.orEmpty(), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                val panelArea = @Composable { modifier: Modifier ->
+                    Box(modifier, contentAlignment = Alignment.Center) {
+                        AnimatedContent(
+                            panel,
+                            Modifier.fillMaxSize(),
+                            transitionSpec = {
+                                // The dimming behind the words must only fade: scaled, its edges show.
+                                val enter = if (initialState == Panel.LYRICS || targetState == Panel.LYRICS) {
+                                    fadeIn(tween(320, delayMillis = 60))
+                                } else {
+                                    fadeIn(tween(300, delayMillis = 60)) + scaleIn(tween(350), initialScale = 0.94f)
+                                }
+                                // No clipping, or the shadow of the cover gets cut off.
+                                (enter togetherWith fadeOut(tween(220))) using SizeTransform(clip = false)
+                            },
+                            contentAlignment = Alignment.Center,
+                            label = "panel",
+                        ) { shown ->
+                            // Every panel fills the same space, so nothing slides while they change.
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                when (shown) {
+                                    Panel.NONE -> SwipeableArtwork(model, track, state.isPlaying)
+                                    Panel.QUEUE -> QueuePanel(model, state)
+                                    Panel.LYRICS -> LyricsPanel(model, track)
+                                }
+                            }
+                        }
                     }
-                    if (track != null) {
-                        val favorite = track.id in user.favorites
-                        IconButton({ model.app.userData.toggleFavorite(track.id) }) {
-                            Icon(
-                                if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                "Избранное",
-                                tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                }
+                val info = @Composable {
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                track?.title ?: "Ничего не выбрано",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
+                            Text(track?.artist.orEmpty(), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                        }
+                        if (track != null) {
+                            val favorite = track.id in user.favorites
+                            IconButton({ model.app.userData.toggleFavorite(track.id) }) {
+                                Icon(
+                                    if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    "Избранное",
+                                    tint = if (favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                    SongLine(model, state.isPlaying, if (prefs.showFormat) format[0] else "")
+                    Spacer(Modifier.height(14.dp))
+                    Controls(model, state)
+                    AnimatedVisibility(panel == Panel.NONE && prefs.showVolume, enter = grow, exit = shrink) { VolumeRow(model) }
+                    BottomRow(model, state, panel, { panel = it }) { aod = true }
+                }
+
+                if (wide) {
+                    Column(Modifier.fillMaxSize()) {
+                        topBar()
+                        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                            panelArea(Modifier.weight(1f).fillMaxHeight())
+                            AnimatedVisibility(!full, Modifier.weight(1f).fillMaxHeight(), enter = fadeIn(), exit = fadeOut()) {
+                                Column(
+                                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) { info() }
+                            }
+                        }
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        topBar()
+                        panelArea(Modifier.weight(1f).fillMaxWidth())
+                        AnimatedVisibility(!full, enter = grow, exit = shrink) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) { info() }
                         }
                     }
                 }
-
-                SongLine(model, state.isPlaying)
-
-                // The queue and the lyrics need the room that these take.
-                AnimatedVisibility(panel == Panel.NONE && prefs.showFormat, enter = grow, exit = shrink) {
-                    Column(
-                        Modifier.padding(top = 6.dp).glassPane(22).padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        if (format[0].isNotEmpty()) Text(format[0], style = MaterialTheme.typography.labelLarge)
-                        Text(outputLabel(model), style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Controls(model, state)
-
-                AnimatedVisibility(panel == Panel.NONE && prefs.showVolume, enter = grow, exit = shrink) { VolumeRow(model) }
-
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Toggle(Icons.Rounded.Lyrics, "Текст", panel == Panel.LYRICS) {
-                        panel = if (panel == Panel.LYRICS) Panel.NONE else Panel.LYRICS
-                    }
-                    Toggle(Icons.Rounded.Shuffle, "Перемешать", state.shuffle, model::toggleShuffle)
-                    Toggle(
-                        if (state.repeatMode == 1) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        "Повтор",
-                        state.repeatMode != 0,
-                        model::cycleRepeat,
-                    )
-                    Toggle(Icons.AutoMirrored.Rounded.QueueMusic, "Очередь", panel == Panel.QUEUE) {
-                        panel = if (panel == Panel.QUEUE) Panel.NONE else Panel.QUEUE
-                    }
-                }
+            }
+            AnimatedVisibility(aod, enter = fadeIn(tween(400)), exit = fadeOut(tween(300))) {
+                AodScreen(model, state) { aod = false }
             }
         }
     }
 }
 
+/** Lyrics, shuffle, repeat, queue and sleep in one block; where the sound goes; the clock screen. */
+@Composable
+private fun BottomRow(
+    model: PlayerViewModel,
+    state: PlayerUiState,
+    panel: Panel,
+    onPanel: (Panel) -> Unit,
+    onAod: () -> Unit,
+) {
+    val overlay = LocalOverlay.current
+    val sleep by SleepTimer.plan.collectAsState()
+    val tap = rememberTap()
+    val corner = (24 * LocalPrefs.current.corners / 100f).dp
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        SegmentedButtons(
+            listOf(
+                SegmentItem(Icons.Rounded.Lyrics, "Текст", panel == Panel.LYRICS) {
+                    onPanel(if (panel == Panel.LYRICS) Panel.NONE else Panel.LYRICS)
+                },
+                SegmentItem(Icons.Rounded.Shuffle, "Перемешать", state.shuffle, model::toggleShuffle),
+                SegmentItem(
+                    if (state.repeatMode == 1) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                    "Повтор",
+                    state.repeatMode != 0,
+                    model::cycleRepeat,
+                ),
+                SegmentItem(Icons.AutoMirrored.Rounded.QueueMusic, "Очередь", panel == Panel.QUEUE) {
+                    onPanel(if (panel == Panel.QUEUE) Panel.NONE else Panel.QUEUE)
+                },
+                SegmentItem(Icons.Rounded.Bedtime, "Таймер сна", sleep != null) {
+                    overlay.show { SleepMenu(overlay::close) }
+                },
+            ),
+            itemWidth = 44.dp,
+        )
+        Text(
+            outputDevice(model),
+            Modifier.weight(1f).padding(horizontal = 8.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        FilledTonalIconButton(
+            tap(onAod),
+            Modifier.size(52.dp).lifted(corner),
+            shape = RoundedCornerShape(corner),
+        ) { Icon(Icons.Rounded.Schedule, "Экран с часами") }
+    }
+}
+
+/** The name of what the music comes out of; the DAC's own name while the driver plays. */
+@Composable
+private fun outputDevice(model: PlayerViewModel): String {
+    val status by OutputStatus.flow.collectAsState()
+    val usb by model.app.usb.state.collectAsState()
+    val context = LocalContext.current
+    val android by produceState("", usb) {
+        val audio = context.getSystemService(AudioManager::class.java)
+        while (true) {
+            value = currentDeviceName(audio)
+            delay(3_000)
+        }
+    }
+    return status.usb?.dacName ?: usb.device?.productName ?: android
+}
+
 /** Position updates stay inside this composable. */
 @Composable
-private fun SongLine(model: PlayerViewModel, playing: Boolean) {
+private fun SongLine(model: PlayerViewModel, playing: Boolean, format: String) {
     val progress by model.progress.collectAsState()
     val duration = progress.durationMs.coerceAtLeast(1)
     var preview by remember { mutableStateOf<Float?>(null) }
@@ -313,8 +403,20 @@ private fun SongLine(model: PlayerViewModel, playing: Boolean) {
             preview = null
         },
     )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    // Time, the file's format and the length on one line.
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(formatTime(preview?.let { (it * duration).toLong() } ?: progress.positionMs))
+        Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+            if (format.isNotEmpty()) {
+                Text(
+                    format,
+                    Modifier.glassPane(16, shadow = false).padding(horizontal = 12.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         Text(formatTime(progress.durationMs))
     }
 }
@@ -378,6 +480,8 @@ fun rememberSoftCover(track: Track?): ImageBitmap? {
 /** The cover of the current track, softened and dimmed. */
 @Composable
 fun Backdrop(track: Track?, player: Boolean) {
+    // The simple look keeps the plain background colour.
+    if (LocalPrefs.current.simple) return
     val soft = rememberSoftCover(track)
     Crossfade(soft, Modifier.fillMaxSize(), tween(600), label = "backdrop") { image ->
         if (image != null) {
@@ -427,13 +531,48 @@ private fun rememberSpin(running: Boolean, degreesPerSecond: Float): () -> Float
     return remember { { angle.floatValue } }
 }
 
-/** A black record with the cover as its label; it turns while the music plays. */
+/** The record, and the tonearm that swings onto it while the music plays. */
 @Composable
 private fun Record(track: Track?, playing: Boolean) {
-    val angle = rememberSpin(playing, degreesPerSecond = 40f)
+    val down by animateFloatAsState(
+        if (playing) 1f else 0f,
+        tween(if (playing) 700 else 450, easing = FastOutSlowInEasing),
+        label = "tonearm",
+    )
+    Box(Modifier.aspectRatio(1f)) {
+        Disc(track, playing)
+        // Not part of the turning record: drawn above it, still.
+        Canvas(Modifier.matchParentSize()) {
+            if (down <= 0f) return@Canvas
+            val side = size.minDimension
+            val pivot = Offset(side * 0.94f, side * 0.06f)
+            val needle = Offset(side * 0.80f, side * 0.70f)
+            val along = (needle - pivot) / (needle - pivot).getDistance()
+            // Swung out to the right when lifted; on the outer grooves when down.
+            rotate(-(1f - down) * 32f, pivot) {
+                val shade = ComposeColor.Black.copy(alpha = 0.28f * down)
+                val nudge = Offset(0f, side * 0.012f)
+                val arm = ComposeColor(0xFFB9B9B9).copy(alpha = down)
+                val dark = ComposeColor(0xFF242424).copy(alpha = down)
+                // Shadow first, then the arm, the counterweight, the head and the pivot.
+                drawLine(shade, pivot + nudge, needle + nudge, side * 0.022f, StrokeCap.Round)
+                drawLine(arm, pivot, needle, side * 0.018f, StrokeCap.Round)
+                drawLine(dark, pivot, pivot - along * (side * 0.09f), side * 0.05f, StrokeCap.Round)
+                drawLine(dark, needle - along * (side * 0.07f), needle + along * (side * 0.015f), side * 0.045f, StrokeCap.Round)
+                drawCircle(dark, side * 0.055f, pivot)
+                drawCircle(arm, side * 0.026f, pivot)
+            }
+        }
+    }
+}
+
+/** A black record with the cover as its label; it turns while the music plays. */
+@Composable
+private fun Disc(track: Track?, playing: Boolean) {
+    val angle = rememberSpin(playing && !LocalPrefs.current.simple, degreesPerSecond = 40f)
     Box(
         Modifier
-            .aspectRatio(1f)
+            .fillMaxSize()
             .softShadow(1000.dp, blur = 28.dp, offsetY = 9.dp, alpha = 0.34f)
             // The angle is read only by the layer, so turning never recomposes anything.
             .graphicsLayer { rotationZ = angle() },
@@ -491,7 +630,7 @@ private fun SwipeableArtwork(model: PlayerViewModel, track: Track?, playing: Boo
     val scope = rememberCoroutineScope()
     val scale by animateFloatAsState(if (playing) 1f else 0.9f, spring(dampingRatio = 0.6f), label = "cover")
     // Kept outside the track animation, so a new song goes on from the same angle.
-    val spin = rememberSpin(playing && LocalPrefs.current.artShape.isCurved, degreesPerSecond = 12f)
+    val spin = rememberSpin(playing && LocalPrefs.current.artShape.isCurved && !LocalPrefs.current.simple, degreesPerSecond = 12f)
     Box(
         Modifier
             .padding(vertical = 8.dp)
@@ -569,60 +708,46 @@ private fun Controls(model: PlayerViewModel, state: PlayerUiState) {
 }
 
 @Composable
-private fun Toggle(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
-    val click = rememberTap()(onClick)
-    if (on) {
-        FilledIconButton(click, Modifier.size(56.dp).lifted(28.dp)) { Icon(icon, label) }
-    } else {
-        FilledTonalIconButton(click, Modifier.size(56.dp).lifted(28.dp)) { Icon(icon, label) }
-    }
-}
-
-
-/** "Pause in 12 min" under the title while the sleep timer runs. */
-@Composable
-private fun SleepNote() {
+private fun ColumnScope.SleepMenu(close: () -> Unit) {
     val plan by SleepTimer.plan.collectAsState()
-    val minutes by produceState(SleepTimer.minutesLeft(plan), plan) {
-        while (true) {
-            value = SleepTimer.minutesLeft(plan)
-            delay(5_000)
-        }
-    }
-    AnimatedVisibility(plan != null) {
+    var minutes by remember { mutableIntStateOf(SleepTimer.lastMinutes) }
+    fun of(fraction: Float) = (5 + (fraction * 175f / 5f).roundToInt() * 5).coerceIn(5, 180)
+    SectionTitle("Таймер сна")
+    if (plan != null) {
+        val left = SleepTimer.minutesLeft(plan)
         Text(
-            when {
-                plan == SleepTimer.Plan.EndOfSong -> "пауза в конце песни"
-                else -> "пауза через ${minutes ?: 0} мин"
-            },
-            style = MaterialTheme.typography.labelMedium,
+            if (left != null) "Пауза через $left мин" else "Пауза в конце песни",
+            Modifier.padding(horizontal = 24.dp),
             color = MaterialTheme.colorScheme.primary,
         )
     }
-}
-
-@Composable
-private fun ColumnScope.SleepMenu(close: () -> Unit) {
-    val plan by SleepTimer.plan.collectAsState()
-    SectionTitle("Таймер сна")
-    listOf(15, 30, 45, 60, 90).forEach { minutes ->
-        MenuRow(Icons.Rounded.Bedtime, "Через $minutes мин") {
+    Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
+        Text("$minutes мин", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        BigSlider(
+            (minutes - 5) / 175f,
+            height = 12.dp,
+            onChange = { minutes = of(it) },
+            onDone = { minutes = of(it) },
+        )
+    }
+    MenuGroup {
+        MenuRow(Icons.Rounded.Bedtime, "Пауза через $minutes мин") {
+            SleepTimer.lastMinutes = minutes
             SleepTimer.inMinutes(minutes)
             close()
         }
-    }
-    MenuRow(Icons.Rounded.Bedtime, "В конце песни") {
-        SleepTimer.atEndOfSong()
-        close()
-    }
-    if (plan != null) {
-        MenuRow(Icons.Rounded.Close, "Выключить таймер") {
-            SleepTimer.cancel()
+        MenuRow(Icons.Rounded.MusicNote, "Пауза в конце песни") {
+            SleepTimer.atEndOfSong()
             close()
+        }
+        if (plan != null) {
+            MenuRow(Icons.Rounded.Close, "Выключить таймер") {
+                SleepTimer.cancel()
+                close()
+            }
         }
     }
 }
-
 @Composable
 private fun QueuePanel(model: PlayerViewModel, state: PlayerUiState) {
     val queue by model.queue.collectAsState()

@@ -34,3 +34,27 @@ fun currentRoute(audio: AudioManager): Route {
         else -> Route.PHONE
     }
 }
+
+/** The name of the device music comes out of: "TANCHJIM BUNNY DSP", "Galaxy Buds3", "Динамик телефона". */
+fun currentDeviceName(audio: AudioManager): String {
+    val devices = if (Build.VERSION.SDK_INT >= 33) {
+        val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
+        audio.getAudioDevicesForAttributes(media).toList()
+    } else {
+        audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .sortedBy { device ->
+                when (device.type) {
+                    in usbTypes -> 0
+                    in bluetoothTypes -> 1
+                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> 2
+                    else -> 3
+                }
+            }
+    }
+    val device = devices.firstOrNull() ?: return "Динамик телефона"
+    return when (device.type) {
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Динамик телефона"
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Проводные наушники"
+        else -> device.productName?.toString()?.takeIf { it.isNotBlank() && it != android.os.Build.MODEL } ?: "Динамик телефона"
+    }
+}

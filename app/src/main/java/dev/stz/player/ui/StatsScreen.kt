@@ -181,11 +181,13 @@ fun StatsScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> Un
                 MenuRow(null, "Сбросить статистику") {
                     overlay.show {
                         SectionTitle("Стереть всю статистику?")
-                        MenuRow(null, "Стереть") {
-                            model.app.userData.clearStats()
-                            overlay.close()
+                        MenuGroup {
+                            MenuRow(null, "Стереть") {
+                                model.app.userData.clearStats()
+                                overlay.close()
+                            }
+                            MenuRow(null, "Отмена") { overlay.close() }
                         }
-                        MenuRow(null, "Отмена") { overlay.close() }
                     }
                 }
             } }
@@ -353,6 +355,7 @@ private fun Ring(parts: List<Share>) {
     val primary = MaterialTheme.colorScheme.primary
     val colors = parts.indices.map { primary.copy(alpha = listOf(1f, 0.66f, 0.44f, 0.28f, 0.16f)[it % 5]) }
     val lossless = parts.firstOrNull { it.name == qualityName(true, 0) }?.fraction ?: 0f
+    val simple = LocalPrefs.current.simple
     Row(Modifier.segment(0, 1).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(128.dp), contentAlignment = Alignment.Center) {
             // The wave runs slowly round the ring; only drawing reads it, so nothing recomposes.
@@ -369,7 +372,7 @@ private fun Ring(parts: List<Share>) {
                 val lobes = 14
                 // Round ends reach past the share, so the gap leaves room for them.
                 val gap = if (parts.size > 1) Math.toDegrees((width / radius).toDouble()).toFloat() + 5f else 0f
-                val turn = phase.value
+                val turn = if (simple) 0f else phase.value
                 var start = -90f
                 parts.forEachIndexed { index, part ->
                     val sweep = part.fraction * 360f

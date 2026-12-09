@@ -1,6 +1,7 @@
 package dev.stz.player.ui
 
 import kotlin.math.roundToInt
+import dev.stz.player.library.CustomLyrics
 import dev.stz.player.library.Lyrics
 import dev.stz.player.library.OnlineLyrics
 import dev.stz.player.library.parseLyrics
@@ -151,9 +152,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private val onlineLyrics = OnlineLyrics(application)
+    private val customLyrics = CustomLyrics(application)
 
-    /** Words from the file first; online only when the file has none with time marks. */
+    private val _lyricsVersion = MutableStateFlow(0)
+    /** Grows when the listener's own words change, so the lyrics panel reads them again. */
+    val lyricsVersion = _lyricsVersion.asStateFlow()
+
+    /** The listener's own words for [track], as they typed or loaded them. */
+    suspend fun customLyrics(track: Track): String? = withContext(Dispatchers.IO) { customLyrics.read(track.id) }
+
+    fun setCustomLyrics(track: Track, text: String?) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                if (text.isNullOrBlank()) customLyrics.delete(track.id) else customLyrics.write(track.id, text)
+            }
+            _lyricsVersion.value++
+        }
+    }
+
+    /** The listener's own words first, then the file's; online only when neither has time marks. */
     suspend fun lyrics(track: Track): Pair<Lyrics?, String> {
+        parseLyrics(customLyrics(track))?.let { return it to "свой текст" }
         val own = parseLyrics(tags(track).lyrics)
         if (own?.synced == true) return own to ""
         if (!app.settings.prefs.onlineLyrics) {

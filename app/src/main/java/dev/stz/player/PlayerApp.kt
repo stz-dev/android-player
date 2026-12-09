@@ -12,11 +12,14 @@ class PlayerApp : Application() {
         private set
     lateinit var usb: UsbDacManager
         private set
+    lateinit var updater: Updater
+        private set
 
     override fun onCreate() {
         super.onCreate()
         settings = Settings(this)
         userData = UserData(this)
+        updater = Updater(this)
         val audio = getSystemService(AudioManager::class.java)
         usb = UsbDacManager(
             this,

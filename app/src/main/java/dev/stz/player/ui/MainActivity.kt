@@ -56,9 +56,6 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -118,7 +115,7 @@ class MainActivity : ComponentActivity() {
             }
             AppTheme(prefs, dark, state.current) {
                 val overlay = remember { Overlay() }
-                CompositionLocalProvider(LocalBlur provides prefs.blur, LocalOverlay provides overlay) {
+                CompositionLocalProvider(LocalBlur provides if (prefs.simple) 0 else prefs.blur, LocalOverlay provides overlay) {
                     Root(model, state, overlay)
                 }
             }
@@ -269,6 +266,7 @@ private fun Root(model: PlayerViewModel, state: PlayerUiState, overlay: Overlay)
             }
             SelectionBar(model, selection, dialogHaze)
             OverlayHost(overlay, dialogHaze)
+            UpdateDialog(model.app.updater)
         }
     }
     }

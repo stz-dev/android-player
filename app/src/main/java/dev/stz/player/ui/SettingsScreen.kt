@@ -111,8 +111,17 @@ fun AppearanceScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () 
         )
         item { GroupTitle("Фон и блоки") }
         group(
-            { SliderRow("Обложка на фоне", prefs.backdrop, 0..100, "%") { settings.update { copy(backdrop = it) } } },
-            { SliderRow("Размытие стекла", prefs.blur, 0..60, "") { settings.update { copy(blur = it) } } },
+            {
+                SwitchRow("Простой вид", "Без размытия, фона из обложки и анимаций", prefs.simple) {
+                    settings.update { copy(simple = it) }
+                }
+            },
+            if (prefs.simple) null else {
+                { SliderRow("Обложка на фоне", prefs.backdrop, 0..100, "%") { settings.update { copy(backdrop = it) } } }
+            },
+            if (prefs.simple) null else {
+                { SliderRow("Размытие стекла", prefs.blur, 0..60, "") { settings.update { copy(blur = it) } } }
+            },
             { SliderRow("Скругление блоков", prefs.corners, 0..150, "%") { settings.update { copy(corners = it) } } },
         )
     }

@@ -1,5 +1,8 @@
 package dev.stz.player.ui
 
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.platform.LocalDensity
@@ -145,6 +148,7 @@ private fun black(scheme: ColorScheme) = scheme.copy(
     surfaceContainerHighest = Color(0xFF202020),
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppTheme(prefs: Prefs, dark: Boolean, track: Track?, content: @Composable () -> Unit) {
     val accent = prefs.accent
@@ -176,6 +180,15 @@ fun AppTheme(prefs: Prefs, dark: Boolean, track: Track?, content: @Composable ()
         LocalPrefs provides prefs,
         LocalDensity provides Density(density.density, density.fontScale * text),
     ) {
-        MaterialTheme(colorScheme = glide(target), content = content)
+        val colors = glide(target)
+        MaterialTheme(colorScheme = colors) {
+            // The app's own press everywhere: no grey ripple, a soft accent fill instead.
+            val tint = remember(colors.primary) { PressTint(colors.primary) }
+            CompositionLocalProvider(
+                LocalIndication provides tint,
+                LocalRippleConfiguration provides null,
+                content = content,
+            )
+        }
     }
 }

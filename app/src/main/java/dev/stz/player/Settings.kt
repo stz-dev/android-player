@@ -10,13 +10,11 @@ enum class ThemeMode(val label: String) { SYSTEM("Как в системе"), DA
 enum class Accent(val label: String, val hue: Float?) {
     ARTWORK("Из обложки", null),
     SYSTEM("Системный", null),
-    BLUE("Синий", 222f),
-    GREEN("Зелёный", 140f),
-    PURPLE("Фиолетовый", 270f),
-    ORANGE("Оранжевый", 28f),
-    PINK("Розовый", 335f),
     CUSTOM("Свой", null),
 }
+
+/** Hues of the ready-made accents that builds up to 1.0.25 offered, by their stored number. */
+private val OLD_ACCENT_HUES = mapOf(2 to 222, 3 to 140, 4 to 270, 5 to 28, 6 to 335)
 
 /** One three-step scale for buttons, text, list rows and lyrics. */
 enum class Size(val label: String) { SMALL("Меньше"), NORMAL("Обычно"), LARGE("Больше") }
@@ -70,6 +68,8 @@ data class Prefs(
     val listDensity: Size = Size.NORMAL,
     val lyricsSize: Size = Size.NORMAL,
     val lyricsCentered: Boolean = false,
+    /** No blur, no backdrop from the cover, no moving waves or turning covers. */
+    val simple: Boolean = false,
 )
 
 /** App settings. */
@@ -85,10 +85,23 @@ class Settings(context: Context) {
 
     private fun load(): Prefs {
         val d = Prefs()
+        // The ready-made accents became "own" with the same hue.
+        var customHue = store.getInt("customHue", d.customHue)
+        val accent = if (store.contains("accent2")) {
+            stored("accent2", d.accent)
+        } else {
+            when (val old = store.getInt("accent", -1)) {
+                0 -> Accent.ARTWORK
+                1 -> Accent.SYSTEM
+                7 -> Accent.CUSTOM
+                in OLD_ACCENT_HUES -> Accent.CUSTOM.also { customHue = OLD_ACCENT_HUES.getValue(old) }
+                else -> d.accent
+            }
+        }
         return Prefs(
             usbDirect = store.getBoolean("usbDirect", d.usbDirect),
             theme = stored("theme", d.theme),
-            accent = stored("accent", d.accent),
+            accent = accent,
             blur = store.getInt("blur", d.blur),
             hiddenFolders = store.getStringSet("hiddenFolders", emptySet())!!.toSet(),
             minDurationSec = store.getInt("minDurationSec", d.minDurationSec),
@@ -100,7 +113,7 @@ class Settings(context: Context) {
             grid = store.getBoolean("grid", d.grid),
             sort = stored("sort", d.sort),
             onlineLyrics = store.getBoolean("onlineLyrics", d.onlineLyrics),
-            customHue = store.getInt("customHue", d.customHue),
+            customHue = customHue,
             amoled = store.getBoolean("amoled", d.amoled),
             backdrop = store.getInt("backdrop", d.backdrop),
             corners = store.getInt("corners", d.corners),
@@ -114,6 +127,7 @@ class Settings(context: Context) {
             listDensity = stored("listDensity", d.listDensity),
             lyricsSize = stored("lyricsSize", d.lyricsSize),
             lyricsCentered = store.getBoolean("lyricsCentered", d.lyricsCentered),
+            simple = store.getBoolean("simple", d.simple),
         )
     }
 
@@ -124,7 +138,7 @@ class Settings(context: Context) {
         store.edit()
             .putBoolean("usbDirect", new.usbDirect)
             .putInt("theme", new.theme.ordinal)
-            .putInt("accent", new.accent.ordinal)
+            .putInt("accent2", new.accent.ordinal)
             .putInt("blur", new.blur)
             .putStringSet("hiddenFolders", new.hiddenFolders)
             .putInt("minDurationSec", new.minDurationSec)
@@ -150,6 +164,7 @@ class Settings(context: Context) {
             .putInt("listDensity", new.listDensity.ordinal)
             .putInt("lyricsSize", new.lyricsSize.ordinal)
             .putBoolean("lyricsCentered", new.lyricsCentered)
+            .putBoolean("simple", new.simple)
             .apply()
         _flow.value = new
     }
