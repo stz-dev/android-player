@@ -1,9 +1,18 @@
 package dev.stz.player.ui
 
+import kotlin.math.sin
+import kotlin.math.cos
+import kotlin.math.PI
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlin.math.roundToInt
 import androidx.compose.foundation.background
@@ -346,22 +355,40 @@ private fun Ring(parts: List<Share>) {
     val lossless = parts.firstOrNull { it.name == qualityName(true, 0) }?.fraction ?: 0f
     Row(Modifier.segment(0, 1).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(128.dp), contentAlignment = Alignment.Center) {
+            // The wave runs slowly round the ring; only drawing reads it, so nothing recomposes.
+            val phase = rememberInfiniteTransition(label = "ring").animateFloat(
+                0f,
+                (2 * PI).toFloat(),
+                infiniteRepeatable(tween(14_000, easing = LinearEasing)),
+                label = "wave",
+            )
             Canvas(Modifier.matchParentSize()) {
-                val width = 18.dp.toPx()
-                val gap = if (parts.size > 1) 2.5f else 0f
+                val width = 12.dp.toPx()
+                val amplitude = 3.dp.toPx()
+                val radius = size.minDimension / 2 - width / 2 - amplitude
+                val lobes = 14
+                // Round ends reach past the share, so the gap leaves room for them.
+                val gap = if (parts.size > 1) Math.toDegrees((width / radius).toDouble()).toFloat() + 5f else 0f
+                val turn = phase.value
                 var start = -90f
                 parts.forEachIndexed { index, part ->
                     val sweep = part.fraction * 360f
-                    drawArc(
-                        colors[index],
-                        startAngle = start + gap / 2,
-                        sweepAngle = (sweep - gap).coerceAtLeast(0.5f),
-                        useCenter = false,
-                        topLeft = Offset(width / 2, width / 2),
-                        size = Size(size.width - width, size.height - width),
-                        style = Stroke(width),
-                    )
+                    val from = start + gap / 2
+                    val to = start + sweep - gap / 2
                     start += sweep
+                    if (to <= from && parts.size > 1) return@forEachIndexed
+                    val end = if (parts.size > 1) to else from + 359.9f
+                    val steps = ((end - from) * 2).toInt().coerceAtLeast(4)
+                    val path = Path()
+                    for (k in 0..steps) {
+                        val angle = Math.toRadians((from + (end - from) * k / steps).toDouble())
+                        val r = radius + amplitude * sin(lobes * angle + turn).toFloat()
+                        val x = center.x + r * cos(angle).toFloat()
+                        val y = center.y + r * sin(angle).toFloat()
+                        if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    if (parts.size == 1) path.close()
+                    drawPath(path, colors[index], style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {

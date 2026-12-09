@@ -8,6 +8,8 @@ import android.content.IntentFilter
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,6 +51,12 @@ class UsbDacManager(
     private val asked = mutableSetOf<String>()
     private val failed = mutableSetOf<String>()
     private val profiles = HashMap<String, DacProfile>()
+    private val main = Handler(Looper.getMainLooper())
+    private var pendingRelease: Runnable? = null
+
+    /** The driver's figures from the last time it held a DAC, kept after it is given back. */
+    @Volatile var lastStats: String = ""
+        private set
     private val lines = ArrayDeque<String>()
 
     val available: Boolean get() = NativeDac.loaded
@@ -127,6 +135,7 @@ class UsbDacManager(
      */
     @Synchronized
     fun acquire(): UsbDac? {
+        cancelPendingRelease()
         _state.value.dac?.let { dac ->
             if (dac.isOpen && !dac.dead) return dac
             release("ЦАП перестал отвечать")
@@ -172,11 +181,32 @@ class UsbDacManager(
     /** Gives the DAC back to Android, so that other apps and the system can use it. */
     @Synchronized
     fun release(why: String, only: UsbDac? = null) {
+        cancelPendingRelease()
         val dac = _state.value.dac ?: return
         if (only != null && only !== dac) return
+        lastStats = dac.stats()
         dac.close()
         note("ЦАП отпущен: $why")
         _state.update { it.copy(dac = null) }
+    }
+
+    /**
+     * Gives the DAC back after [delayMs] unless it is claimed again before. Media3 closes one
+     * output and opens the next on every seek and track change; handing the DAC to Android in
+     * between would make Android see the headphones leave and come back each time.
+     */
+    @Synchronized
+    fun releaseSoon(why: String, only: UsbDac?, delayMs: Long = 300) {
+        cancelPendingRelease()
+        val task = Runnable { release(why, only) }
+        pendingRelease = task
+        main.postDelayed(task, delayMs)
+    }
+
+    @Synchronized
+    private fun cancelPendingRelease() {
+        pendingRelease?.let(main::removeCallbacks)
+        pendingRelease = null
     }
 
     /** Forgets earlier failures, so the next playback tries the driver again. */

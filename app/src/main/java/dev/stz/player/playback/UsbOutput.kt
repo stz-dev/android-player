@@ -50,6 +50,28 @@ class UsbAudioOutputProvider(
     private fun isPcm(config: AudioOutputProvider.FormatConfig) =
         MimeTypes.AUDIO_RAW == config.format.sampleMimeType && config.format.pcmEncoding in pcmEncodings
 
+    // Android reports its outputs changing whenever the driver takes the DAC or gives it back,
+    // and Media3 answers that by rebuilding the output from the current position. While the
+    // driver plays, those reports are about the driver's own doing, so they are held back.
+    private val listeners = HashMap<AudioOutputProvider.Listener, AudioOutputProvider.Listener>()
+
+    override fun addListener(listener: AudioOutputProvider.Listener) {
+        val filtered = AudioOutputProvider.Listener {
+            if (usb.usable()) {
+                PlaybackLog.add("Android сообщил о смене выходов: пропущено, играет драйвер")
+            } else {
+                listener.onFormatSupportChanged()
+            }
+        }
+        synchronized(listeners) { listeners[listener] = filtered }
+        super.addListener(filtered)
+    }
+
+    override fun removeListener(listener: AudioOutputProvider.Listener) {
+        val filtered = synchronized(listeners) { listeners.remove(listener) } ?: return
+        super.removeListener(filtered)
+    }
+
     override fun getFormatSupport(formatConfig: AudioOutputProvider.FormatConfig): AudioOutputProvider.FormatSupport {
         if (isPcm(formatConfig) && usb.usable()) {
             return AudioOutputProvider.FormatSupport.Builder()
@@ -130,7 +152,10 @@ class UsbAudioOutput(
             return false
         }
         claimed.setPlayerGain(gain)
-        unplayed?.let { claimed.restore(it) }
+        unplayed?.let {
+            claimed.restore(it)
+            PlaybackLog.add("USB: доиграю ${it.size} сохранённых сэмплов")
+        }
         unplayed = null
         dac = claimed
         PlaybackLog.add("USB: ${config.sampleRate} Гц, ${sourceBits(config.encoding)} -> ЦАП $bits бит")
@@ -148,6 +173,7 @@ class UsbAudioOutput(
             baseFrames += held.positionFrames()
             unplayed = held.takeUnplayed()
             dac = null
+            PlaybackLog.add("USB: пауза, ЦАП отдан Android, сохранено ${unplayed?.size ?: 0} сэмплов")
             usb.release("пауза: ЦАП отдан Android", only = held)
         }
     }
@@ -202,9 +228,9 @@ class UsbAudioOutput(
         main.removeCallbacks(park)
         synchronized(lock) {
             dac?.drop()
-            // A player stopped on pause gives the DAC back now; a playing one keeps it for the
-            // next output (the next track or a seek).
-            if (!playing) dac?.let { usb.release("вывод закрыт", only = it) }
+            // Media3 pauses and closes the output on every seek and track change, then opens the
+            // next one at once: the DAC goes back to Android only if nothing claims it soon.
+            if (!playing) dac?.let { usb.releaseSoon("вывод закрыт", only = it) }
             dac = null
             unplayed = null
         }

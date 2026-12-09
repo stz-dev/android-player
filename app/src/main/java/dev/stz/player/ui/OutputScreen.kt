@@ -3,11 +3,16 @@ package dev.stz.player.ui
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -67,6 +72,47 @@ fun outputLabel(model: PlayerViewModel): String {
     return "Через Android · ${khz(rate)} · ${status.androidFormat}"
 }
 
+/**
+ * Says plainly whether the music goes to the DAC directly, from facts rather than settings:
+ * the driver holds the DAC, Android no longer lists it as an output, the DAC confirmed the
+ * rate, and how many samples went out unchanged.
+ */
+private fun directCheck(context: Context, model: PlayerViewModel, enabled: Boolean): String {
+    val usb = model.app.usb
+    val state = usb.state.value
+    val status = OutputStatus.flow.value
+    val dac = state.dac
+    val androidUsb = context.getSystemService(AudioManager::class.java)
+        .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        .filter { it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE }
+    val lines = mutableListOf<String>()
+    lines += when {
+        !enabled -> "ИТОГ: прямой вывод выключен в настройках, звук идёт через Android"
+        state.device == null -> "ИТОГ: USB ЦАП не подключён"
+        !state.permitted -> "ИТОГ: нет доступа к ЦАПу, звук идёт через Android"
+        dac != null && androidUsb.isEmpty() ->
+            "ИТОГ: НАПРЯМУЮ. Драйвер держит ЦАП, Android его как выход не видит: звук идёт только через драйвер"
+        dac != null -> "ИТОГ: драйвер держит ЦАП, но Android всё ещё видит USB-выход (${androidUsb.joinToString { it.productName }})"
+        status.usb != null -> "ИТОГ: на паузе. ЦАП отдан Android, при запуске музыки драйвер заберёт его снова"
+        else -> "ИТОГ: сейчас звук идёт через Android" + state.problem.takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
+    }
+    lines += "драйвер держит ЦАП: ${if (dac != null) "да" else "нет"}"
+    lines += "Android видит USB-выход: " + if (androidUsb.isEmpty()) "нет" else "да, ${androidUsb.joinToString { it.productName }}"
+    status.usb?.let { route ->
+        val file = status.sampleRateHz
+        lines += "файл: ${file?.let(::khz) ?: "?"}, ${status.fileBits?.let { "$it бит" } ?: "?"}, декодер отдаёт ${route.source}"
+        lines += "в ЦАП: ${khz(route.rate)}, ${route.dacBits} бит" +
+            if (file != null && file != route.rate) " (частота пересчитана)" else " (частота файла)"
+    }
+    val stats = dac?.stats()?.takeIf { it.isNotEmpty() } ?: usb.lastStats
+    if (stats.isNotEmpty()) {
+        lines += if (dac == null) "--- драйвер, последний раз:" else "--- драйвер сейчас:"
+        lines += stats
+    }
+    return lines.joinToString("
+")
+}
+
 /** The subtitle of the settings link. */
 @Composable
 fun outputSummary(model: PlayerViewModel): String {
@@ -97,16 +143,17 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
     val dac = usb.dac
 
     val report = buildString {
-        appendLine("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
+        val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
+        appendLine("Lucen $version · ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
+        appendLine("=== Проверка прямого вывода")
+        appendLine(directCheck(context, model, prefs.usbDirect))
+        appendLine("=== Подробно")
         appendLine("Прямой вывод: ${if (prefs.usbDirect) "включён" else "выключен"}, потолок ${prefs.maxVolumePercent}%")
         appendLine("Статус: $status")
         appendLine("Сейчас: ${route.label}")
         appendLine("Декодер: ${playing.decoder.ifEmpty { "ещё не запускался" }}, файл ${playing.fileBits ?: "?"} бит, ${playing.sampleRateHz ?: "?"} Гц")
         usb.device?.let { appendLine("USB: ${it.productName}, доступ ${if (usb.permitted) "есть" else "нет"}") }
-        if (dac != null) {
-            appendLine("ЦАП: ${dac.info}; частоты ${dac.rates}")
-            appendLine("Без изменений (полная громкость): ${dac.untouched}, обратная связь: ${dac.feedback}, пропусков: ${dac.underruns}")
-        }
+        if (dac != null) appendLine("ЦАП: ${dac.info}; частоты ${dac.rates}")
         if (usb.problem.isNotEmpty()) appendLine("Проблема: ${usb.problem}")
         bluetooth?.let { appendLine("Bluetooth: ${it.device}, ${it.codec ?: "кодек не виден"}") }
         appendLine("--- Журнал воспроизведения")
@@ -247,10 +294,16 @@ fun OutputScreen(model: PlayerViewModel, padding: PaddingValues, onBack: () -> U
                     details = !details
                 }) { Text(if (details) "Скрыть подробности" else "Подробности для отладки") }
                 if (details) {
-                    OutlinedButton(onClick = {
-                        context.getSystemService(ClipboardManager::class.java)
-                            .setPrimaryClip(ClipData.newPlainText("Диагностика", report))
-                    }) { Text("Скопировать") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            context.getSystemService(ClipboardManager::class.java)
+                                .setPrimaryClip(ClipData.newPlainText("Диагностика", report))
+                        }) { Text("Скопировать") }
+                        OutlinedButton(onClick = {
+                            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report)
+                            context.startActivity(Intent.createChooser(send, "Отчёт Lucen"))
+                        }) { Text("Отправить") }
+                    }
                     Text(report, style = MaterialTheme.typography.bodySmall)
                 }
             }

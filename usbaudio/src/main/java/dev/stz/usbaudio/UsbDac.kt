@@ -170,6 +170,10 @@ class UsbDac internal constructor(
         if (handle != 0L) NativeDac.setPlayerGain(handle, gain)
     }
 
+    /** What went over USB and whether the samples were changed, for the report. */
+    @Synchronized
+    fun stats(): String = if (handle == 0L) "" else NativeDac.stats(handle)
+
     /** Gives the DAC back to Android. */
     @Synchronized
     fun close() {

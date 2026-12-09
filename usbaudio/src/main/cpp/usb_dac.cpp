@@ -205,6 +205,14 @@ struct Dac {
     std::atomic<int64_t> lastCompleteNs{0};
     std::atomic<int> underruns{0};
 
+    // Proof of the path, for the report: what went over USB and whether it was changed.
+    std::atomic<uint64_t> packetsSent{0};
+    std::atomic<uint64_t> packetErrors{0};
+    std::atomic<uint64_t> transferErrors{0};
+    std::atomic<uint64_t> samplesExact{0};
+    std::atomic<uint64_t> samplesChanged{0};
+    std::atomic<uint32_t> confirmedRate{0};
+
     // Volume, done on the samples; the DAC's own control is left alone.
     double lastDb = -INFINITY;
     bool volumeKnown = false;
@@ -655,6 +663,7 @@ struct Dac {
             uint8_t back[4] = {0, 0, 0, 0};
             const int g = ctrlIn(0x01, 0x0100, index, back, 4);
             const uint32_t now = back[0] | (back[1] << 8) | (back[2] << 16) | (static_cast<uint32_t>(back[3]) << 24);
+            confirmedRate = g == 4 ? now : 0;
             note("частота часов %u: запись %s, сейчас %u (%d)", wanted, outcome(r), now, g);
         } else {
             if (!cur.rateControl && cur.rates.size() <= 1) return;
@@ -662,8 +671,9 @@ struct Dac {
             const int r = libusb_control_transfer(handle, 0x22, 0x01, 0x0100, cur.ep, data, 3, 300);
             uint8_t back[3] = {0, 0, 0};
             const int g = libusb_control_transfer(handle, 0xA2, 0x81, 0x0100, cur.ep, back, 3, 300);
-            note("частота %u: запись %s, сейчас %u (%d)", wanted, outcome(r),
-                 static_cast<unsigned>(back[0] | (back[1] << 8) | (back[2] << 16)), g);
+            const uint32_t now = static_cast<uint32_t>(back[0] | (back[1] << 8) | (back[2] << 16));
+            confirmedRate = g == 3 ? now : 0;
+            note("частота %u: запись %s, сейчас %u (%d)", wanted, outcome(r), now, g);
         }
     }
 
@@ -718,6 +728,8 @@ struct Dac {
         const int64_t maxQ = (1LL << (bits - 1)) - 1;
         const int64_t minQ = -(1LL << (bits - 1));
         const double target = digitalGain.load(std::memory_order_relaxed) * playerGain.load(std::memory_order_relaxed);
+        uint64_t exact = 0;
+        uint64_t changed = 0;
         for (int f = 0; f < frames; f++) {
             if (gain != target) {
                 gain += (target - gain) * smoothing;
@@ -728,9 +740,13 @@ struct Dac {
                 uint32_t out;
                 if (gain == 0.0 || s == 0) {
                     out = 0;
+                    if (s != 0 && gain == target) changed++;
                 } else if (gain == 1.0 && (static_cast<uint32_t>(s) & lowMask) == 0) {
                     out = static_cast<uint32_t>(s);
+                    if (gain == target) exact++;
                 } else {
+                    // The short fade-in after a start is not counted: it is no change of the music.
+                    if (gain == target) changed++;
                     int64_t q = std::llrint(static_cast<double>(s) * gain * toSteps + dither.next(c));
                     q = std::max(minQ, std::min(maxQ, q));
                     out = static_cast<uint32_t>(static_cast<int32_t>(q)) << shift;
@@ -755,6 +771,8 @@ struct Dac {
                 dst += sf;
             }
         }
+        if (exact != 0) samplesExact += exact;
+        if (changed != 0) samplesChanged += changed;
     }
 
     void takeFeedback(const uint8_t *data, int length) {
@@ -1082,6 +1100,16 @@ void LIBUSB_CALL onData(libusb_transfer *transfer) {
         dac->activeData--;
         return;
     }
+    if (transfer->status == LIBUSB_TRANSFER_COMPLETED) {
+        uint64_t bad = 0;
+        for (int p = 0; p < transfer->num_iso_packets; p++) {
+            if (transfer->iso_packet_desc[p].status != LIBUSB_TRANSFER_COMPLETED) bad++;
+        }
+        dac->packetsSent += static_cast<uint64_t>(transfer->num_iso_packets) - bad;
+        if (bad != 0) dac->packetErrors += bad;
+    } else {
+        dac->transferErrors++;
+    }
     if (transfer->status != LIBUSB_TRANSFER_COMPLETED) {
         const int64_t now = nowNs();
         if (now - dac->errorWindowNs > 100000000LL) {
@@ -1228,6 +1256,39 @@ JNIEXPORT jint JNICALL Java_dev_stz_usbaudio_NativeDac_state(JNIEnv *, jobject, 
     Dac *dac = from(handle);
     return (dac->streaming.load() ? 1 : 0) | (dac->dead.load() ? 2 : 0) | (dac->untouched.load() ? 4 : 0) |
            (dac->feedbackQ16.load() != 0 ? 8 : 0);
+}
+
+JNIEXPORT jstring JNICALL Java_dev_stz_usbaudio_NativeDac_stats(JNIEnv *env, jobject, jlong handle) {
+    Dac *dac = from(handle);
+    std::string faces;
+    for (int number : dac->claimed) faces += (faces.empty() ? "" : ",") + std::to_string(number);
+    const uint64_t exact = dac->samplesExact.load();
+    const uint64_t changed = dac->samplesChanged.load();
+    const double share = exact + changed == 0 ? 0.0 : 100.0 * static_cast<double>(exact) / static_cast<double>(exact + changed);
+    const double gainDb = dac->digitalGain.load() > 0.0 ? 20.0 * std::log10(dac->digitalGain.load()) : -INFINITY;
+    char text[768];
+    snprintf(text, sizeof text,
+             "занятые интерфейсы: %s
+"
+             "поток: %s, %u Гц, вариант %d/%d, %d бит в ЦАП, %d пакетов/с, синхронизация %s
+"
+             "ЦАП подтвердил частоту: %u Гц
+"
+             "передано пакетов: %llu, ошибок пакетов: %llu, ошибок передач: %llu, пропусков: %d
+"
+             "сэмплов (не тишина): %llu, без изменений: %.2f%%, изменено: %llu
+"
+             "громкость плеера: %.1f дБ, сэмплы %s",
+             faces.empty() ? "нет" : faces.c_str(), dac->streaming.load() ? "идёт" : "стоит", dac->rate,
+             dac->cur.iface, dac->cur.alt, dac->cur.bits, dac->fps,
+             dac->feedbackQ16.load() != 0 ? "по обратной связи ЦАПа" : "по частоте шины",
+             dac->confirmedRate.load(),
+             static_cast<unsigned long long>(dac->packetsSent.load()),
+             static_cast<unsigned long long>(dac->packetErrors.load()),
+             static_cast<unsigned long long>(dac->transferErrors.load()), dac->underruns.load(),
+             static_cast<unsigned long long>(exact + changed), share, static_cast<unsigned long long>(changed),
+             gainDb, dac->untouched.load() ? "не меняются (bit-perfect)" : "масштабируются с дизером");
+    return env->NewStringUTF(text);
 }
 
 JNIEXPORT jint JNICALL Java_dev_stz_usbaudio_NativeDac_underruns(JNIEnv *, jobject, jlong handle) {

@@ -24,6 +24,7 @@ internal object NativeDac {
     external fun setPlayerGain(handle: Long, gain: Float)
     external fun state(handle: Long): Int
     external fun underruns(handle: Long): Int
+    external fun stats(handle: Long): String
     external fun log(): String
 
     // Sample formats understood by write().
